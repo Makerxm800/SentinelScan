@@ -465,6 +465,18 @@ namespace SentinelScan.UI.Views
             };
             Grid.SetColumn(_addBlockBtn, 2);
 
+            _blockedTable = new ModernTableWidget(
+                new TableColumnSpec("TYPE", new GridLength(105)),
+                new TableColumnSpec("BLOCKED DOMAIN OR IP", new GridLength(1.6, GridUnitType.Star)),
+                new TableColumnSpec("PROTECTION ENFORCEMENT", new GridLength(1.4, GridUnitType.Star)),
+                new TableColumnSpec("REASON", new GridLength(1.6, GridUnitType.Star)),
+                new TableColumnSpec("ADDED", new GridLength(145)))
+            {
+                EmptyMessage = "No blocked domains or IP addresses yet.",
+                EmptySubMessage = "Block any suspicious IP or domain from Live Connections, Website Scanner, or the bar above."
+            };
+            Grid.SetRow(_blockedTable, 1);
+
             _unblockBtn = new ActionButton("Unblock Selected", SvgIcons.CheckCircle, ActionButtonStyle.Surface, 152, 38);
             _unblockBtn.Clicked += async (_, _) =>
             {
@@ -483,18 +495,6 @@ namespace SentinelScan.UI.Views
             addBlockRow.Children.Add(_addBlockBtn);
             addBlockRow.Children.Add(_unblockBtn);
             Grid.SetRow(addBlockRow, 0);
-
-            _blockedTable = new ModernTableWidget(
-                new TableColumnSpec("TYPE", new GridLength(105)),
-                new TableColumnSpec("BLOCKED DOMAIN OR IP", new GridLength(1.6, GridUnitType.Star)),
-                new TableColumnSpec("PROTECTION ENFORCEMENT", new GridLength(1.4, GridUnitType.Star)),
-                new TableColumnSpec("REASON", new GridLength(1.6, GridUnitType.Star)),
-                new TableColumnSpec("ADDED", new GridLength(145)))
-            {
-                EmptyMessage = "No blocked domains or IP addresses yet.",
-                EmptySubMessage = "Block any suspicious IP or domain from Live Connections, Website Scanner, or the bar above."
-            };
-            Grid.SetRow(_blockedTable, 1);
 
             _blockedPage.Children.Add(addBlockRow);
             _blockedPage.Children.Add(_blockedTable);
