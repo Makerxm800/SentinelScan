@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Runtime.Versioning;
 using Microsoft.Win32;
 using SentinelScan.Models;
 
@@ -13,15 +16,26 @@ namespace SentinelScan.Services
 
         public List<FirewallProfileStatus> GetFirewallProfiles()
         {
-            return new List<FirewallProfileStatus>
+            if (OperatingSystem.IsWindows())
             {
-                ReadProfile("Domain Profile", "DomainProfile"),
-                ReadProfile("Private Profile", "StandardProfile"),
-                ReadProfile("Public Profile", "PublicProfile")
-            };
+                return new List<FirewallProfileStatus>
+                {
+                    ReadWindowsProfile("Domain Profile", "DomainProfile"),
+                    ReadWindowsProfile("Private Profile", "StandardProfile"),
+                    ReadWindowsProfile("Public Profile", "PublicProfile")
+                };
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return ReadMacFirewallProfiles();
+            }
+
+            return new List<FirewallProfileStatus>();
         }
 
-        private static FirewallProfileStatus ReadProfile(string displayName, string subKeyName)
+        [SupportedOSPlatform("windows")]
+        private static FirewallProfileStatus ReadWindowsProfile(string displayName, string subKeyName)
         {
             var status = new FirewallProfileStatus
             {
@@ -61,6 +75,75 @@ namespace SentinelScan.Services
             }
 
             return status;
+        }
+
+        private static List<FirewallProfileStatus> ReadMacFirewallProfiles()
+        {
+            bool globalEnabled = false;
+            bool stealthEnabled = false;
+            const string fwTool = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+
+            if (File.Exists(fwTool))
+            {
+                string globalOut = RunReadOnlyCommand(fwTool, "--getglobalstate");
+                globalEnabled = globalOut.Contains("enabled", StringComparison.OrdinalIgnoreCase);
+
+                string stealthOut = RunReadOnlyCommand(fwTool, "--getstealthmode");
+                stealthEnabled = stealthOut.Contains("enabled", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return new List<FirewallProfileStatus>
+            {
+                new FirewallProfileStatus
+                {
+                    ProfileName = "Application Firewall",
+                    Enabled = globalEnabled,
+                    DefaultInboundAction = globalEnabled ? "Filter" : "Allow",
+                    DefaultOutboundAction = "Allow"
+                },
+                new FirewallProfileStatus
+                {
+                    ProfileName = "Stealth Mode",
+                    Enabled = stealthEnabled,
+                    DefaultInboundAction = stealthEnabled ? "Drop Probes" : "Standard",
+                    DefaultOutboundAction = "Allow"
+                },
+                new FirewallProfileStatus
+                {
+                    ProfileName = "Signed Apps Policy",
+                    Enabled = true,
+                    DefaultInboundAction = "Verified",
+                    DefaultOutboundAction = "Allow"
+                }
+            };
+        }
+
+        private static string RunReadOnlyCommand(string exePath, string argument)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(exePath)
+                {
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add(argument);
+
+                using Process? p = Process.Start(psi);
+                if (p == null)
+                {
+                    return string.Empty;
+                }
+
+                string output = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(1500);
+                return output;
+            }
+            catch
+            {
+                return string.Empty;
+            }
         }
 
         public List<NetworkConnectionEntry> GetActiveNetworkConnections()

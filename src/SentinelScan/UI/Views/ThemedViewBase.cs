@@ -1,24 +1,11 @@
-using System.Drawing;
-using System.Windows.Forms;
+using Avalonia.Controls;
 using SentinelScan.Themes;
 
 namespace SentinelScan.UI.Views
 {
     public abstract class ThemedViewBase : UserControl
     {
-        protected ThemedViewBase()
-        {
-            SetStyle(
-                ControlStyles.AllPaintingInWmPaint |
-                ControlStyles.UserPaint |
-                ControlStyles.ResizeRedraw |
-                ControlStyles.OptimizedDoubleBuffer,
-                true);
-
-            Dock = DockStyle.Fill;
-            AutoScroll = true;
-            BackColor = ThemeManager.Current.BgPrimary;
-        }
+        protected Window? OwnerWindow => TopLevel.GetTopLevel(this) as Window;
 
         public abstract void ApplyTheme(ThemePalette palette);
 

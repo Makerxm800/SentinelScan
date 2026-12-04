@@ -1,8 +1,12 @@
 using System;
-using System.Drawing;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
-using System.Windows.Forms;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using SentinelScan.Services;
 using SentinelScan.Themes;
 using SentinelScan.UI.Controls;
@@ -13,21 +17,20 @@ namespace SentinelScan.UI.Views
     {
         private readonly ShredderService _shredder;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
 
-        private readonly Panel _cardPanel;
-        private readonly Label _selectedFileHeader;
-        private readonly TextBox _filePathBox;
-        private readonly ModernButton _browseBtn;
+        private readonly Border _cardBorder;
+        private readonly TextBlock _targetHeader;
+        private readonly TextBox _pathBox;
+        private readonly ActionButton _browseBtn;
+        private readonly TextBlock _fileDetailsText;
 
-        private readonly Label _fileDetailsLabel;
-        private readonly Label _modeLabel;
-        private readonly ComboBox _passModeCombo;
-
+        private readonly TextBlock _modeHeader;
+        private readonly ComboBox _modeCombo;
         private readonly ProgressBar _progressBar;
-        private readonly ModernButton _shredBtn;
-        private readonly Label _resultLabel;
+        private readonly ActionButton _shredBtn;
+        private readonly TextBlock _resultText;
 
         private CancellationTokenSource? _cts;
 
@@ -37,186 +40,200 @@ namespace SentinelScan.UI.Views
         {
             _shredder = shredder;
 
-            _titleLabel = new Label
+            var rootStack = new StackPanel
+            {
+                Margin = new Thickness(30, 22, 30, 24),
+                Spacing = 18
+            };
+
+            var headerStack = new StackPanel { Spacing = 4 };
+            _titleBlock = new TextBlock
             {
                 Text = "Secure File Shredder",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
-                Text = "Permanently overwrite sensitive files before unlinking them from the file system so remnants cannot be trivially recovered.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = "Permanently overwrite sensitive files before unlinking them from disk so remnants cannot be recovered.",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
 
-            _cardPanel = new Panel
-            {
-                Location = new Point(28, 104),
-                Size = new Size(760, 320),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-            };
+            var cardStack = new StackPanel { Spacing = 14 };
 
-            _selectedFileHeader = new Label
+            _targetHeader = new TextBlock
             {
                 Text = "Target file to shred",
-                Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(22, 20)
+                FontSize = 14,
+                FontWeight = FontWeight.SemiBold
             };
 
-            _filePathBox = new TextBox
+            var fileRow = new Grid
             {
-                ReadOnly = true,
-                PlaceholderText = "Click Browse File... to choose a file",
-                Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(22, 48),
-                Size = new Size(560, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                ColumnDefinitions = new ColumnDefinitions("*,Auto")
             };
-
-            _browseBtn = new ModernButton
+            _pathBox = new TextBox
             {
-                Text = "Browse File...",
-                Icon = UiIcon.Folder,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(596, 44),
-                Size = new Size(140, 36),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                IsReadOnly = true,
+                Watermark = "Click Browse File... to choose a file",
+                Height = 38,
+                CornerRadius = new CornerRadius(8),
+                VerticalContentAlignment = VerticalAlignment.Center
             };
-            _browseBtn.Click += (_, _) => BrowseTargetFile();
+            _browseBtn = new ActionButton("Browse File...", SvgIcons.Folder, ActionButtonStyle.Surface, 148, 38)
+            {
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            _browseBtn.Clicked += async (_, _) => await BrowseTargetAsync();
 
-            _fileDetailsLabel = new Label
+            Grid.SetColumn(_pathBox, 0);
+            Grid.SetColumn(_browseBtn, 1);
+            fileRow.Children.Add(_pathBox);
+            fileRow.Children.Add(_browseBtn);
+
+            _fileDetailsText = new TextBlock
             {
                 Text = "No file selected.",
-                Font = new Font("Segoe UI", 9f),
-                AutoSize = true,
-                Location = new Point(22, 88)
+                FontSize = 12.5
             };
 
-            _modeLabel = new Label
+            _modeHeader = new TextBlock
             {
                 Text = "Overwrite algorithm",
-                Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(22, 132)
+                FontSize = 14,
+                FontWeight = FontWeight.SemiBold,
+                Margin = new Thickness(0, 6, 0, 0)
             };
 
-            _passModeCombo = new ComboBox
+            _modeCombo = new ComboBox
             {
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(22, 160),
-                Size = new Size(340, 30)
+                Width = 340,
+                Height = 38,
+                CornerRadius = new CornerRadius(8),
+                ItemsSource = new[]
+                {
+                    "1-Pass Zero Fill (Fast)",
+                    "3-Pass Random + Zero (Standard)",
+                    "7-Pass Multi-Pattern (Thorough)"
+                },
+                SelectedIndex = 1
             };
-            _passModeCombo.Items.Add("1-Pass Zero Fill (Fast)");
-            _passModeCombo.Items.Add("3-Pass Random + Zero (Standard)");
-            _passModeCombo.Items.Add("7-Pass Multi-Pattern (Thorough)");
-            _passModeCombo.SelectedIndex = 1;
 
             _progressBar = new ProgressBar
             {
-                Location = new Point(22, 212),
-                Size = new Size(714, 16),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Height = 10,
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                CornerRadius = new CornerRadius(5),
+                Margin = new Thickness(0, 6, 0, 4)
             };
 
-            _shredBtn = new ModernButton
+            var actionRow = new StackPanel
             {
-                Text = "Shred File Permanently",
-                Icon = UiIcon.Shredder,
-                Variant = ButtonVariant.Danger,
-                Location = new Point(22, 246),
-                Size = new Size(216, 42)
+                Orientation = Orientation.Horizontal,
+                Spacing = 16,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            _shredBtn.Click += (_, _) => ExecuteShredAsync();
 
-            _resultLabel = new Label
+            _shredBtn = new ActionButton("Shred File Permanently", SvgIcons.Shredder, ActionButtonStyle.Danger, 218, 42);
+            _shredBtn.Clicked += async (_, _) => await ExecuteShredAsync();
+
+            _resultText = new TextBlock
             {
-                Text = "Protected system paths (Windows / Program Files) are automatically blocked.",
-                Font = new Font("Segoe UI", 9f),
-                AutoSize = true,
-                Location = new Point(254, 258)
+                Text = "Protected OS system directories are automatically blocked.",
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
             };
 
-            _cardPanel.Controls.Add(_selectedFileHeader);
-            _cardPanel.Controls.Add(_filePathBox);
-            _cardPanel.Controls.Add(_browseBtn);
-            _cardPanel.Controls.Add(_fileDetailsLabel);
-            _cardPanel.Controls.Add(_modeLabel);
-            _cardPanel.Controls.Add(_passModeCombo);
-            _cardPanel.Controls.Add(_progressBar);
-            _cardPanel.Controls.Add(_shredBtn);
-            _cardPanel.Controls.Add(_resultLabel);
+            actionRow.Children.Add(_shredBtn);
+            actionRow.Children.Add(_resultText);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_cardPanel);
+            cardStack.Children.Add(_targetHeader);
+            cardStack.Children.Add(fileRow);
+            cardStack.Children.Add(_fileDetailsText);
+            cardStack.Children.Add(_modeHeader);
+            cardStack.Children.Add(_modeCombo);
+            cardStack.Children.Add(_progressBar);
+            cardStack.Children.Add(actionRow);
 
+            _cardBorder = new Border
+            {
+                MaxWidth = 860,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(24),
+                Child = cardStack
+            };
+
+            rootStack.Children.Add(headerStack);
+            rootStack.Children.Add(_cardBorder);
+
+            Content = new ScrollViewer { Content = rootStack };
             ApplyTheme(ThemeManager.Current);
         }
 
-        private void BrowseTargetFile()
+        private async System.Threading.Tasks.Task BrowseTargetAsync()
         {
-            using var ofd = new OpenFileDialog
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
+
+            IReadOnlyList<IStorageFile> picked = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = "Select file to shred permanently",
-                Filter = "All Files (*.*)|*.*"
-            };
+                AllowMultiple = false
+            });
 
-            if (ofd.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(ofd.FileName))
-            {
-                return;
-            }
+            if (picked.Count == 0) return;
+            string? path = picked[0].TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
 
-            _filePathBox.Text = ofd.FileName;
+            _pathBox.Text = path;
             try
             {
-                var fi = new FileInfo(ofd.FileName);
+                var fi = new FileInfo(path);
                 string sha = fi.Length <= 32 * 1024 * 1024
                     ? DefinitionsService.ComputeFileSha256(fi.FullName).Substring(0, 24) + "..."
                     : "(Large file)";
-                _fileDetailsLabel.Text = $"Size: {fi.Length:N0} bytes  ·  Modified: {fi.LastWriteTime:yyyy-MM-dd HH:mm}  ·  SHA-256: {sha}";
+                _fileDetailsText.Text = $"Size: {fi.Length:N0} bytes  ·  Modified: {fi.LastWriteTime:yyyy-MM-dd HH:mm}  ·  SHA-256: {sha}";
             }
             catch
             {
-                _fileDetailsLabel.Text = "Selected file metadata unavailable.";
+                _fileDetailsText.Text = "File metadata unavailable.";
             }
         }
 
-        private async void ExecuteShredAsync()
+        private async System.Threading.Tasks.Task ExecuteShredAsync()
         {
-            string target = _filePathBox.Text.Trim();
-            if (!ShredderService.IsSafeUserTarget(target, out string reason))
+            string target = (_pathBox.Text ?? string.Empty).Trim();
+            if (!ShredderService.IsSafeUserTarget(target, out string blockReason))
             {
-                MessageBox.Show(this, reason, "SentinelScan Shredder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan Shredder", blockReason);
                 return;
             }
 
-            ShredPassMode mode = _passModeCombo.SelectedIndex switch
+            ShredPassMode mode = _modeCombo.SelectedIndex switch
             {
                 0 => ShredPassMode.OnePassZero,
                 2 => ShredPassMode.SevenPassThorough,
                 _ => ShredPassMode.ThreePassStandard
             };
 
-            DialogResult confirm = MessageBox.Show(
-                this,
-                $"IRREVERSIBLE ACTION:\n\nPermanently overwrite and destroy:\n{target}\n\nPasses: {(int)mode}\n\nContinue?",
-                "Confirm Secure File Shred",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
+            bool confirmed = await ModalDialog.ShowConfirmAsync(
+                OwnerWindow,
+                "Confirm Irreversible Shred",
+                $"Permanently overwrite and destroy:\n{target}\n\nOverwrite Passes: {(int)mode}\n\nThis file cannot be recovered afterward.",
+                "Shred File",
+                isDanger: true);
 
-            if (confirm != DialogResult.Yes)
-            {
-                return;
-            }
+            if (!confirmed) return;
 
-            _shredBtn.Enabled = false;
-            _browseBtn.Enabled = false;
+            _shredBtn.IsActionEnabled = false;
+            _browseBtn.IsActionEnabled = false;
             _progressBar.Value = 0;
             _cts = new CancellationTokenSource();
 
@@ -225,42 +242,42 @@ namespace SentinelScan.UI.Views
             try
             {
                 (bool ok, string msg) = await _shredder.ShredFileAsync(target, mode, progress, _cts.Token);
-                _resultLabel.Text = msg;
-                _resultLabel.ForeColor = ok ? ThemeManager.Current.Success : ThemeManager.Current.Danger;
+                _resultText.Text = msg;
+                _resultText.Foreground = ok ? ThemeManager.Current.SuccessBrush : ThemeManager.Current.DangerBrush;
                 StatusMessageChanged?.Invoke(this, msg);
 
                 if (ok)
                 {
-                    _filePathBox.Clear();
-                    _fileDetailsLabel.Text = "File securely destroyed.";
+                    _pathBox.Text = string.Empty;
+                    _fileDetailsText.Text = "File securely shredded.";
                 }
             }
             finally
             {
-                _shredBtn.Enabled = true;
-                _browseBtn.Enabled = true;
+                _shredBtn.IsActionEnabled = true;
+                _browseBtn.IsActionEnabled = true;
                 _cts?.Dispose();
                 _cts = null;
             }
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _cardBorder.Background = p.SurfaceBrush;
+            _cardBorder.BorderBrush = p.BorderBrush;
+            _targetHeader.Foreground = p.TextPrimaryBrush;
+            _pathBox.Background = p.SurfaceAltBrush;
+            _pathBox.BorderBrush = p.BorderBrush;
+            _pathBox.Foreground = p.TextPrimaryBrush;
+            _fileDetailsText.Foreground = p.TextMutedBrush;
+            _modeHeader.Foreground = p.TextPrimaryBrush;
+            _progressBar.Foreground = p.AccentBrush;
+            _resultText.Foreground = p.TextMutedBrush;
 
-            _cardPanel.BackColor = palette.Surface;
-            _selectedFileHeader.ForeColor = palette.TextPrimary;
-            _filePathBox.BackColor = palette.SurfaceAlt;
-            _filePathBox.ForeColor = palette.TextPrimary;
-            _fileDetailsLabel.ForeColor = palette.TextMuted;
-            _modeLabel.ForeColor = palette.TextPrimary;
-            _passModeCombo.BackColor = palette.SurfaceAlt;
-            _passModeCombo.ForeColor = palette.TextPrimary;
-            _resultLabel.ForeColor = palette.TextMuted;
-
-            Invalidate(true);
+            _browseBtn.RefreshColors();
+            _shredBtn.RefreshColors();
         }
     }
 }

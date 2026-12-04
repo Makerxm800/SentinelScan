@@ -109,6 +109,19 @@ namespace SentinelScan.Services
                 return ("Review", "Executing directly from Downloads folder");
             }
 
+            if (OperatingSystem.IsMacOS())
+            {
+                if (exePath.StartsWith("/System/", StringComparison.Ordinal) ||
+                    exePath.StartsWith("/usr/", StringComparison.Ordinal) ||
+                    exePath.StartsWith("/Applications/", StringComparison.Ordinal) ||
+                    exePath.StartsWith("/sbin/", StringComparison.Ordinal) ||
+                    exePath.StartsWith("/bin/", StringComparison.Ordinal))
+                {
+                    return ("Normal", "Standard macOS application/system path");
+                }
+                return ("Normal", "User-space process path");
+            }
+
             string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);

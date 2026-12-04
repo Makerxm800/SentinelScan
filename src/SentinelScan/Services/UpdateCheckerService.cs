@@ -11,7 +11,7 @@ namespace SentinelScan.Services
 {
     public sealed class UpdateCheckerService
     {
-        public const string CurrentVersionString = "6.1.0";
+        public const string CurrentVersionString = "6.2.0";
         public const string RepositoryOwner = "Makerxm800";
         public const string RepositoryName = "SentinelScan";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/Makerxm800/SentinelScan/releases/latest";
@@ -172,6 +172,9 @@ namespace SentinelScan.Services
             string body = GetStringProperty(root, "body");
             string publishedRaw = GetStringProperty(root, "published_at");
 
+            // Prefer direct platform binary asset URL when available
+            string? assetUrl = FindBestPlatformAssetUrl(root);
+
             DateTime? publishedUtc = null;
             if (!string.IsNullOrWhiteSpace(publishedRaw) && DateTime.TryParse(publishedRaw, out DateTime parsedDate))
             {
@@ -181,9 +184,37 @@ namespace SentinelScan.Services
             return BuildComparisonResult(
                 tagName,
                 string.IsNullOrWhiteSpace(title) ? tagName : title,
-                string.IsNullOrWhiteSpace(htmlUrl) ? ReleasesPageUrl : htmlUrl,
+                !string.IsNullOrWhiteSpace(assetUrl) ? assetUrl : (string.IsNullOrWhiteSpace(htmlUrl) ? ReleasesPageUrl : htmlUrl),
                 body,
                 publishedUtc);
+        }
+
+        private static string? FindBestPlatformAssetUrl(JsonElement root)
+        {
+            if (!root.TryGetProperty("assets", out JsonElement assets) || assets.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            bool isMac = OperatingSystem.IsMacOS();
+            bool isArm = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
+
+            string preferredToken = isMac
+                ? (isArm ? "macos-arm64" : "macos-x64")
+                : (isArm ? "win-arm64" : "win-x64");
+
+            foreach (JsonElement asset in assets.EnumerateArray())
+            {
+                string name = GetStringProperty(asset, "name");
+                string url = GetStringProperty(asset, "browser_download_url");
+                if (!string.IsNullOrWhiteSpace(name) &&
+                    !string.IsNullOrWhiteSpace(url) &&
+                    name.Contains(preferredToken, StringComparison.OrdinalIgnoreCase))
+                {
+                    return url;
+                }
+            }
+            return null;
         }
 
         public static UpdateCheckResult BuildComparisonResult(
@@ -260,7 +291,7 @@ namespace SentinelScan.Services
                 int rev = v.Revision < 0 ? 0 : v.Revision;
                 return new Version(v.Major, v.Minor, build, rev);
             }
-            return new Version(6, 1, 0, 0);
+            return new Version(6, 2, 0, 0);
         }
 
         private static string GetStringProperty(JsonElement element, string propertyName)

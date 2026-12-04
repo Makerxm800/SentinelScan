@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -16,15 +17,15 @@ namespace SentinelScan.UI.Views
     {
         private readonly ProcessInspectorService _processService;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
         private readonly TextBox _filterBox;
-        private readonly ModernButton _refreshBtn;
-        private readonly ModernButton _scanBinaryBtn;
-        private readonly ModernButton _openLocationBtn;
-        private readonly ModernButton _terminateBtn;
+        private readonly ActionButton _refreshBtn;
+        private readonly ActionButton _scanExeBtn;
+        private readonly ActionButton _revealBtn;
+        private readonly ActionButton _terminateBtn;
 
-        private readonly DataGridView _grid;
+        private readonly ModernTableWidget _table;
         private List<ProcessEntry> _allProcesses = new List<ProcessEntry>();
 
         public event EventHandler<string>? ScanBinaryRequested;
@@ -34,217 +35,173 @@ namespace SentinelScan.UI.Views
         {
             _processService = processService;
 
-            _titleLabel = new Label
+            var rootGrid = new Grid
             {
-                Text = "Running Processes",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                Margin = new Thickness(30, 22, 30, 22),
+                RowDefinitions = new RowDefinitions("Auto,Auto,*")
             };
 
-            _subtitleLabel = new Label
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            _titleBlock = new TextBlock
             {
-                Text = "Inspect active user and system processes, memory footprint, executable paths, and path-based risk indicators.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = "Running Processes",
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
+            };
+            _subtitleBlock = new TextBlock
+            {
+                Text = "Inspect active user and OS processes, RAM consumption, thread counts, and executable path risk scores.",
+                FontSize = 13
+            };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+            Grid.SetRow(headerStack, 0);
+
+            var toolbar = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 14)
             };
 
             _filterBox = new TextBox
             {
-                PlaceholderText = "Filter by process name, PID, or path...",
-                Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(28, 100),
-                Size = new Size(280, 30)
+                Watermark = "Filter by name, PID, or path...",
+                Width = 260,
+                Height = 38,
+                CornerRadius = new CornerRadius(8),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 8)
             };
-            _filterBox.TextChanged += (_, _) => PopulateFilteredGrid();
+            _filterBox.TextChanged += (_, _) => PopulateFiltered();
 
-            _refreshBtn = new ModernButton
-            {
-                Text = "Refresh",
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(320, 96),
-                Size = new Size(110, 36)
-            };
-            _refreshBtn.Click += (_, _) => RefreshProcessesAsync();
+            _refreshBtn = new ActionButton("Refresh", null, ActionButtonStyle.PrimaryBlue, 110, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _refreshBtn.Clicked += (_, _) => RefreshProcessesAsync();
 
-            _scanBinaryBtn = new ModernButton
-            {
-                Text = "Scan Executable",
-                Icon = UiIcon.Scan,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(440, 96),
-                Size = new Size(158, 36)
-            };
-            _scanBinaryBtn.Click += (_, _) => ScanSelectedProcessBinary();
+            _scanExeBtn = new ActionButton("Scan Binary", SvgIcons.Scan, ActionButtonStyle.Surface, 142, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _scanExeBtn.Clicked += async (_, _) => await ScanSelectedAsync();
 
-            _openLocationBtn = new ModernButton
-            {
-                Text = "Open Location",
-                Icon = UiIcon.Folder,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(608, 96),
-                Size = new Size(146, 36)
-            };
-            _openLocationBtn.Click += (_, _) => OpenSelectedProcessLocation();
+            _revealBtn = new ActionButton("Reveal Path", SvgIcons.Folder, ActionButtonStyle.Surface, 140, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _revealBtn.Clicked += async (_, _) => await RevealSelectedAsync();
 
-            _terminateBtn = new ModernButton
-            {
-                Text = "End Process",
-                Variant = ButtonVariant.Danger,
-                Location = new Point(764, 96),
-                Size = new Size(124, 36)
-            };
-            _terminateBtn.Click += (_, _) => TerminateSelectedProcess();
+            _terminateBtn = new ActionButton("End Process", null, ActionButtonStyle.Danger, 128, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _terminateBtn.Clicked += async (_, _) => await TerminateSelectedAsync();
 
-            _grid = StyledGridHelper.CreateThemedGrid();
-            _grid.Location = new Point(28, 148);
-            _grid.Size = new Size(920, 480);
-            _grid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            toolbar.Children.Add(_filterBox);
+            toolbar.Children.Add(_refreshBtn);
+            toolbar.Children.Add(_scanExeBtn);
+            toolbar.Children.Add(_revealBtn);
+            toolbar.Children.Add(_terminateBtn);
+            Grid.SetRow(toolbar, 1);
 
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "PID", FillWeight = 9 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Process Name", FillWeight = 20 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Memory (MB)", FillWeight = 13 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Threads", FillWeight = 10 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Risk", FillWeight = 11 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Executable Path", FillWeight = 37 });
+            _table = new ModernTableWidget(
+                new TableColumnSpec("Risk", new GridLength(105)),
+                new TableColumnSpec("PID", new GridLength(82)),
+                new TableColumnSpec("Process Name", new GridLength(1.2, GridUnitType.Star)),
+                new TableColumnSpec("Memory", new GridLength(105)),
+                new TableColumnSpec("Threads", new GridLength(82)),
+                new TableColumnSpec("Executable Path", new GridLength(2.3, GridUnitType.Star)));
+            Grid.SetRow(_table, 2);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_filterBox);
-            Controls.Add(_refreshBtn);
-            Controls.Add(_scanBinaryBtn);
-            Controls.Add(_openLocationBtn);
-            Controls.Add(_terminateBtn);
-            Controls.Add(_grid);
+            rootGrid.Children.Add(headerStack);
+            rootGrid.Children.Add(toolbar);
+            rootGrid.Children.Add(_table);
 
+            Content = rootGrid;
             ApplyTheme(ThemeManager.Current);
         }
 
         public async void RefreshProcessesAsync()
         {
-            _refreshBtn.Enabled = false;
+            _refreshBtn.IsActionEnabled = false;
             StatusMessageChanged?.Invoke(this, "Enumerating active processes...");
             try
             {
                 _allProcesses = await Task.Run(() => _processService.GetRunningProcesses());
-                PopulateFilteredGrid();
+                PopulateFiltered();
                 StatusMessageChanged?.Invoke(this, $"Loaded {_allProcesses.Count} active processes.");
             }
             finally
             {
-                _refreshBtn.Enabled = true;
+                _refreshBtn.IsActionEnabled = true;
             }
         }
 
-        private void PopulateFilteredGrid()
+        private void PopulateFiltered()
         {
-            string query = _filterBox.Text.Trim();
-            _grid.SuspendLayout();
-            _grid.Rows.Clear();
+            string query = (_filterBox.Text ?? string.Empty).Trim();
+            ThemePalette p = ThemeManager.Current;
+            _table.ClearRows();
 
-            foreach (ProcessEntry p in _allProcesses)
+            foreach (ProcessEntry proc in _allProcesses)
             {
                 if (!string.IsNullOrEmpty(query) &&
-                    !p.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                    !p.ExecutablePath.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                    !p.Pid.ToString().Contains(query, StringComparison.Ordinal))
+                    !proc.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                    !proc.ExecutablePath.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                    !proc.Pid.ToString().Contains(query, StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                int rowIdx = _grid.Rows.Add(
-                    p.Pid,
-                    p.ProcessName,
-                    p.MemoryMb.ToString("F1"),
-                    p.ThreadCount,
-                    p.RiskLevel,
-                    p.ExecutablePath);
+                Color badge = proc.RiskLevel switch
+                {
+                    "Elevated" => p.Danger,
+                    "Review" => p.Warning,
+                    _ => p.Success
+                };
 
-                DataGridViewRow row = _grid.Rows[rowIdx];
-                row.Tag = p;
-
-                if (string.Equals(p.RiskLevel, "Elevated", StringComparison.OrdinalIgnoreCase))
-                {
-                    row.Cells[4].Style.ForeColor = ThemeManager.Current.Danger;
-                }
-                else if (string.Equals(p.RiskLevel, "Review", StringComparison.OrdinalIgnoreCase))
-                {
-                    row.Cells[4].Style.ForeColor = ThemeManager.Current.Warning;
-                }
-                else
-                {
-                    row.Cells[4].Style.ForeColor = ThemeManager.Current.Success;
-                }
+                _table.AddRow(
+                    proc,
+                    new[]
+                    {
+                        proc.RiskLevel,
+                        proc.Pid.ToString(),
+                        proc.ProcessName,
+                        $"{proc.MemoryMb:F1} MB",
+                        proc.ThreadCount.ToString(),
+                        proc.ExecutablePath
+                    },
+                    badge);
             }
-
-            _grid.ResumeLayout();
         }
 
-        private ProcessEntry? GetSelectedProcess()
+        private async Task ScanSelectedAsync()
         {
-            if (_grid.SelectedRows.Count == 0)
+            if (_table.SelectedTag is not ProcessEntry proc || !File.Exists(proc.ExecutablePath))
             {
-                return null;
-            }
-            return _grid.SelectedRows[0].Tag as ProcessEntry;
-        }
-
-        private void ScanSelectedProcessBinary()
-        {
-            ProcessEntry? proc = GetSelectedProcess();
-            if (proc == null || !File.Exists(proc.ExecutablePath))
-            {
-                MessageBox.Show(this, "Select a user-accessible process with a readable executable path.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Select a process with an accessible binary path.");
                 return;
             }
 
             ScanBinaryRequested?.Invoke(this, proc.ExecutablePath);
         }
 
-        private void OpenSelectedProcessLocation()
+        private async Task RevealSelectedAsync()
         {
-            ProcessEntry? proc = GetSelectedProcess();
-            if (proc == null || !File.Exists(proc.ExecutablePath))
+            if (_table.SelectedTag is not ProcessEntry proc || !File.Exists(proc.ExecutablePath))
             {
-                MessageBox.Show(this, "Executable path is protected or unavailable.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Process executable path is protected by the OS.");
                 return;
             }
 
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = $"/select,\"{proc.ExecutablePath}\"",
-                    UseShellExecute = true
-                });
-            }
-            catch
-            {
-                // Ignore explorer launch failure
-            }
+            PlatformShellHelper.RevealFile(proc.ExecutablePath);
         }
 
-        private void TerminateSelectedProcess()
+        private async Task TerminateSelectedAsync()
         {
-            ProcessEntry? proc = GetSelectedProcess();
-            if (proc == null)
+            if (_table.SelectedTag is not ProcessEntry proc)
             {
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Select a process first.");
                 return;
             }
 
-            DialogResult confirm = MessageBox.Show(
-                this,
-                $"Are you sure you want to terminate '{proc.ProcessName}' (PID {proc.Pid})?\nUnsaved data in that application may be lost.",
-                "Confirm Terminate Process",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
+            bool confirmed = await ModalDialog.ShowConfirmAsync(
+                OwnerWindow,
+                "Terminate Process",
+                $"Are you sure you want to terminate '{proc.ProcessName}' (PID {proc.Pid})?\nUnsaved data in that process may be lost.",
+                "Terminate",
+                isDanger: true);
 
-            if (confirm != DialogResult.Yes)
-            {
-                return;
-            }
+            if (!confirmed) return;
 
             if (_processService.TryTerminateProcess(proc.Pid, out string? err))
             {
@@ -253,7 +210,7 @@ namespace SentinelScan.UI.Views
             }
             else
             {
-                MessageBox.Show(this, $"Could not terminate process:\n{err}", "Access Denied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Access Denied", err ?? "Unable to terminate process.");
             }
         }
 
@@ -265,17 +222,19 @@ namespace SentinelScan.UI.Views
             }
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _filterBox.Background = p.SurfaceAltBrush;
+            _filterBox.BorderBrush = p.BorderBrush;
+            _filterBox.Foreground = p.TextPrimaryBrush;
 
-            _filterBox.BackColor = palette.SurfaceAlt;
-            _filterBox.ForeColor = palette.TextPrimary;
-
-            StyledGridHelper.ApplyTheme(_grid, palette);
-            Invalidate(true);
+            _refreshBtn.RefreshColors();
+            _scanExeBtn.RefreshColors();
+            _revealBtn.RefreshColors();
+            _terminateBtn.RefreshColors();
+            _table.ApplyTheme(p);
         }
     }
 }

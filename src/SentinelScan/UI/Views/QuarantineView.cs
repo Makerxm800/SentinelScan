@@ -1,7 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Windows.Forms;
+using System.IO;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -13,15 +19,15 @@ namespace SentinelScan.UI.Views
     {
         private readonly QuarantineService _quarantine;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
 
-        private readonly ModernButton _isolateFileBtn;
-        private readonly ModernButton _restoreBtn;
-        private readonly ModernButton _deleteBtn;
-        private readonly ModernButton _verifyBtn;
+        private readonly ActionButton _isolateBtn;
+        private readonly ActionButton _restoreBtn;
+        private readonly ActionButton _deleteBtn;
+        private readonly ActionButton _verifyBtn;
 
-        private readonly DataGridView _grid;
+        private readonly ModernTableWidget _table;
 
         public event EventHandler<string>? StatusMessageChanged;
 
@@ -29,163 +35,132 @@ namespace SentinelScan.UI.Views
         {
             _quarantine = quarantine;
 
-            _titleLabel = new Label
+            var rootGrid = new Grid
+            {
+                Margin = new Thickness(30, 22, 30, 22),
+                RowDefinitions = new RowDefinitions("Auto,Auto,*")
+            };
+
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            _titleBlock = new TextBlock
             {
                 Text = "Quarantine Vault",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
-                Text = "Safely isolate suspicious files in byte-armored non-executable storage with full SHA-256 verification prior to restoration.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = "Safely isolate suspicious files in byte-armored .qvault containers with cryptographic SHA-256 verification upon restoration.",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+            Grid.SetRow(headerStack, 0);
 
-            _isolateFileBtn = new ModernButton
-            {
-                Text = "Quarantine File...",
-                Icon = UiIcon.Quarantine,
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(28, 96),
-                Size = new Size(164, 38)
-            };
-            _isolateFileBtn.Click += (_, _) => QuarantineManualFile();
+            var toolbar = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+            _isolateBtn = new ActionButton("Quarantine File...", SvgIcons.Quarantine, ActionButtonStyle.PrimaryBlue, 168, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _isolateBtn.Clicked += async (_, _) => await QuarantineManualFileAsync();
 
-            _restoreBtn = new ModernButton
-            {
-                Text = "Restore Selected",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(202, 96),
-                Size = new Size(150, 38)
-            };
-            _restoreBtn.Click += (_, _) => RestoreSelected();
+            _restoreBtn = new ActionButton("Restore Selected", null, ActionButtonStyle.Surface, 152, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _restoreBtn.Clicked += async (_, _) => await RestoreSelectedAsync();
 
-            _deleteBtn = new ModernButton
-            {
-                Text = "Delete Permanently",
-                Variant = ButtonVariant.Danger,
-                Location = new Point(362, 96),
-                Size = new Size(168, 38)
-            };
-            _deleteBtn.Click += (_, _) => DeleteSelected();
+            _deleteBtn = new ActionButton("Delete Permanently", null, ActionButtonStyle.Danger, 168, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _deleteBtn.Clicked += async (_, _) => await DeleteSelectedAsync();
 
-            _verifyBtn = new ModernButton
-            {
-                Text = "Verify Vault",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(540, 96),
-                Size = new Size(130, 38)
-            };
-            _verifyBtn.Click += (_, _) => VerifyVault();
+            _verifyBtn = new ActionButton("Verify Vault", null, ActionButtonStyle.Surface, 132, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _verifyBtn.Clicked += async (_, _) => await VerifyVaultAsync();
 
-            _grid = StyledGridHelper.CreateThemedGrid();
-            _grid.Location = new Point(28, 150);
-            _grid.Size = new Size(920, 470);
-            _grid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            toolbar.Children.Add(_isolateBtn);
+            toolbar.Children.Add(_restoreBtn);
+            toolbar.Children.Add(_deleteBtn);
+            toolbar.Children.Add(_verifyBtn);
+            Grid.SetRow(toolbar, 1);
 
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Quarantined At", FillWeight = 16 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Severity", FillWeight = 11 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Detection / Label", FillWeight = 20 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Original Path", FillWeight = 33 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "SHA-256", FillWeight = 20 });
+            _table = new ModernTableWidget(
+                new TableColumnSpec("Severity", new GridLength(110)),
+                new TableColumnSpec("Quarantined At", new GridLength(150)),
+                new TableColumnSpec("Detection / Label", new GridLength(1.3, GridUnitType.Star)),
+                new TableColumnSpec("Original Path", new GridLength(2.2, GridUnitType.Star)),
+                new TableColumnSpec("SHA-256", new GridLength(1.4, GridUnitType.Star)));
+            Grid.SetRow(_table, 2);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_isolateFileBtn);
-            Controls.Add(_restoreBtn);
-            Controls.Add(_deleteBtn);
-            Controls.Add(_verifyBtn);
-            Controls.Add(_grid);
+            rootGrid.Children.Add(headerStack);
+            rootGrid.Children.Add(toolbar);
+            rootGrid.Children.Add(_table);
 
-            _quarantine.QuarantineChanged += (_, _) => RefreshVaultGrid();
-            RefreshVaultGrid();
+            Content = rootGrid;
+
+            _quarantine.QuarantineChanged += (_, _) => RefreshVault();
+            RefreshVault();
             ApplyTheme(ThemeManager.Current);
         }
 
-        public void RefreshVaultGrid()
+        public void RefreshVault()
         {
-            if (InvokeRequired)
+            Dispatcher.UIThread.Post(() =>
             {
-                BeginInvoke(new Action(RefreshVaultGrid));
-                return;
-            }
+                ThemePalette p = ThemeManager.Current;
+                List<QuarantineItem> items = _quarantine.GetItems();
+                _table.ClearRows();
 
-            List<QuarantineItem> items = _quarantine.GetItems();
-            _grid.Rows.Clear();
-
-            foreach (QuarantineItem item in items)
-            {
-                int idx = _grid.Rows.Add(
-                    item.QuarantinedAtLocal.ToString("yyyy-MM-dd HH:mm"),
-                    item.Severity.ToString().ToUpperInvariant(),
-                    item.ThreatName,
-                    item.OriginalPath,
-                    item.Sha256);
-
-                DataGridViewRow row = _grid.Rows[idx];
-                row.Tag = item;
-                row.Cells[1].Style.ForeColor = item.Severity == ThreatSeverity.Critical
-                    ? ThemeManager.Current.Danger
-                    : ThemeManager.Current.Warning;
-            }
+                foreach (QuarantineItem item in items)
+                {
+                    Color badge = item.Severity == ThreatSeverity.Critical ? p.Danger : p.Warning;
+                    _table.AddRow(
+                        item,
+                        new[]
+                        {
+                            item.Severity.ToString().ToUpperInvariant(),
+                            item.QuarantinedAtLocal.ToString("yyyy-MM-dd HH:mm"),
+                            item.ThreatName,
+                            item.OriginalPath,
+                            item.Sha256
+                        },
+                        badge);
+                }
+            });
         }
 
-        private QuarantineItem? GetSelected()
+        private async Task QuarantineManualFileAsync()
         {
-            if (_grid.SelectedRows.Count == 0)
-            {
-                return null;
-            }
-            return _grid.SelectedRows[0].Tag as QuarantineItem;
-        }
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
 
-        private void QuarantineManualFile()
-        {
-            using var ofd = new OpenFileDialog
+            IReadOnlyList<IStorageFile> picked = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = "Select a file to isolate in Quarantine Vault",
-                Filter = "All Files (*.*)|*.*"
-            };
+                AllowMultiple = false
+            });
 
-            if (ofd.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(ofd.FileName))
-            {
-                return;
-            }
+            if (picked.Count == 0) return;
+            string? path = picked[0].TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
 
-            _quarantine.QuarantineFile(ofd.FileName, "Manual.UserQuarantine", ThreatSeverity.Medium, out string? err);
+            _quarantine.QuarantineFile(path, "Manual.UserQuarantine", ThreatSeverity.Medium, out string? err);
             if (!string.IsNullOrEmpty(err))
             {
-                MessageBox.Show(this, $"Could not quarantine file:\n{err}", "Quarantine Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Quarantine Error", err);
                 return;
             }
 
-            StatusMessageChanged?.Invoke(this, $"Isolated '{System.IO.Path.GetFileName(ofd.FileName)}' into Quarantine Vault.");
+            StatusMessageChanged?.Invoke(this, $"Isolated '{Path.GetFileName(path)}' into Quarantine Vault.");
         }
 
-        private void RestoreSelected()
+        private async Task RestoreSelectedAsync()
         {
-            QuarantineItem? item = GetSelected();
-            if (item == null)
+            if (_table.SelectedTag is not QuarantineItem item)
             {
-                MessageBox.Show(this, "Select a quarantined item first.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Select a quarantined item first.");
                 return;
             }
 
-            DialogResult confirm = MessageBox.Show(
-                this,
-                $"Restore '{item.FileName}' back to:\n{item.OriginalPath}\n\nSHA-256 integrity will be verified automatically.",
+            bool ok = await ModalDialog.ShowConfirmAsync(
+                OwnerWindow,
                 "Restore Quarantined File",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
+                $"Restore '{item.FileName}' back to:\n{item.OriginalPath}\n\nSHA-256 integrity will be verified before removing the vault backup.",
+                "Restore");
 
-            if (confirm != DialogResult.Yes)
-            {
-                return;
-            }
+            if (!ok) return;
 
             if (_quarantine.RestoreItem(item.Id, null, out string? err))
             {
@@ -193,30 +168,26 @@ namespace SentinelScan.UI.Views
             }
             else
             {
-                MessageBox.Show(this, $"Restore failed:\n{err}", "Restore Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Restore Failed", err ?? "Unable to restore file.");
             }
         }
 
-        private void DeleteSelected()
+        private async Task DeleteSelectedAsync()
         {
-            QuarantineItem? item = GetSelected();
-            if (item == null)
+            if (_table.SelectedTag is not QuarantineItem item)
             {
-                MessageBox.Show(this, "Select a quarantined item first.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Select a quarantined item first.");
                 return;
             }
 
-            DialogResult confirm = MessageBox.Show(
-                this,
-                $"Permanently delete '{item.FileName}' from Quarantine?\nThis action cannot be undone.",
-                "Permanent Deletion",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
+            bool ok = await ModalDialog.ShowConfirmAsync(
+                OwnerWindow,
+                "Delete Permanently",
+                $"Permanently delete '{item.FileName}' from Quarantine Vault?\nThis action cannot be undone.",
+                "Delete",
+                isDanger: true);
 
-            if (confirm != DialogResult.Yes)
-            {
-                return;
-            }
+            if (!ok) return;
 
             if (_quarantine.DeleteItemPermanently(item.Id, out string? err))
             {
@@ -224,33 +195,33 @@ namespace SentinelScan.UI.Views
             }
             else
             {
-                MessageBox.Show(this, $"Delete failed:\n{err}", "Delete Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Delete Error", err ?? "Could not delete vault container.");
             }
         }
 
-        private void VerifyVault()
+        private async Task VerifyVaultAsync()
         {
             (int valid, int missing) = _quarantine.VerifyVaultIntegrity();
-            MessageBox.Show(
-                this,
-                $"Quarantine Vault Check Complete:\n\n• Intact containers: {valid}\n• Missing containers: {missing}",
-                "Vault Integrity",
-                MessageBoxButtons.OK,
-                missing == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            await ModalDialog.ShowInfoAsync(
+                OwnerWindow,
+                "Vault Integrity Check",
+                $"Quarantine Vault Verification Complete:\n\n• Intact .qvault containers: {valid}\n• Missing containers: {missing}");
         }
 
         public override void OnNavigatedTo()
         {
-            RefreshVaultGrid();
+            RefreshVault();
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
-            StyledGridHelper.ApplyTheme(_grid, palette);
-            Invalidate(true);
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _isolateBtn.RefreshColors();
+            _restoreBtn.RefreshColors();
+            _deleteBtn.RefreshColors();
+            _verifyBtn.RefreshColors();
+            _table.ApplyTheme(p);
         }
     }
 }
