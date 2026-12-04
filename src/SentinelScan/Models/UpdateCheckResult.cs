@@ -14,7 +14,7 @@ namespace SentinelScan.Models
     public sealed class UpdateCheckResult
     {
         public UpdateState State { get; set; } = UpdateState.Error;
-        public string CurrentVersion { get; set; } = "6.2.0";
+        public string CurrentVersion { get; set; } = "6.3.0";
         public string LatestVersion { get; set; } = string.Empty;
         public string ReleaseTitle { get; set; } = string.Empty;
         public string ReleaseUrl { get; set; } = string.Empty;

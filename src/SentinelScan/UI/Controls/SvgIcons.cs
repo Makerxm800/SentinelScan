@@ -1,4 +1,3 @@
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 
@@ -7,6 +6,13 @@ namespace SentinelScan.UI.Controls
     public static class SvgIcons
     {
         public const string Shield = "M12 2L4 5.4V11.2C4 16.5 7.4 21.3 12 22.8C16.6 21.3 20 16.5 20 11.2V5.4L12 2Z";
+        public const string ShieldCheck = "M12 2L4 5.4V11.2C4 16.5 7.4 21.3 12 22.8C16.6 21.3 20 16.5 20 11.2V5.4L12 2ZM10.4 16.2L7.1 12.9L8.5 11.5L10.4 13.4L15.5 8.3L16.9 9.7L10.4 16.2Z";
+        public const string ShieldAlert = "M12 2L4 5.4V11.2C4 16.5 7.4 21.3 12 22.8C16.6 21.3 20 16.5 20 11.2V5.4L12 2ZM13 14H11V7.5H13V14ZM13 17.5H11V15.5H13V17.5Z";
+        public const string WarningTriangle = "M1 21H23L12 2L1 21ZM13 18H11V16H13V18ZM13 14H11V10H13V14Z";
+        public const string CheckCircle = "M12 2A10 10 0 1 0 22 12A10 10 0 0 0 12 2ZM10.3 16.6L6.4 12.7L7.8 11.3L10.3 13.8L16.2 7.9L17.6 9.3L10.3 16.6Z";
+        public const string XMark = "M18.3 5.71L12 12L5.71 5.71L4.29 7.12L10.59 13.41L4.29 19.71L5.71 21.12L12 14.83L18.3 21.12L19.71 19.71L13.41 13.41L19.71 7.12L18.3 5.71Z";
+        public const string Copy = "M16 1H4A2 2 0 0 0 2 3V17H4V3H16V1ZM19 5H8A2 2 0 0 0 6 7V21A2 2 0 0 0 8 23H19A2 2 0 0 0 21 21V7A2 2 0 0 0 19 5ZM19 21H8V7H19V21Z";
+
         public const string Dashboard = "M3 10.5L12 3L21 10.5V20C21 20.6 20.6 21 20 21H14.5V14.5H9.5V21H4C3.4 21 3 20.6 3 20V10.5Z";
         public const string Scan = "M10.5 3A7.5 7.5 0 1 0 15.3 16.3L20.3 21.3L21.7 19.9L16.7 14.9A7.5 7.5 0 0 0 10.5 3ZM10.5 5A5.5 5.5 0 1 1 5 10.5A5.5 5.5 0 0 1 10.5 5Z";
         public const string Realtime = "M12 10A2 2 0 1 0 14 12A2 2 0 0 0 12 10ZM7.05 7.05L5.64 5.64A9 9 0 0 0 5.64 18.36L7.05 16.95A7 7 0 0 1 7.05 7.05ZM18.36 5.64L16.95 7.05A7 7 0 0 1 16.95 16.95L18.36 18.36A9 9 0 0 0 18.36 5.64ZM9.88 9.88L8.46 8.46A5 5 0 0 0 8.46 15.54L9.88 14.12A3 3 0 0 1 9.88 9.88ZM15.54 8.46L14.12 9.88A3 3 0 0 1 14.12 14.12L15.54 15.54A5 5 0 0 0 15.54 8.46Z";
@@ -26,6 +32,29 @@ namespace SentinelScan.UI.Controls
         public const string Hamburger = "M3 6H21V8H3V6ZM3 11H21V13H3V11ZM3 16H21V18H3V16Z";
         public const string Gear = Processes;
         public const string UpdateArrows = "M17.65 6.35A7.95 7.95 0 0 0 12 4A8 8 0 0 0 4.07 11H6.1A6 6 0 0 1 16.24 7.76L13 11H20V4L17.65 6.35ZM17.9 13A6 6 0 0 1 7.76 16.24L11 13H4V20L6.35 17.65A7.95 7.95 0 0 0 12 20A8 8 0 0 0 19.93 13H17.9Z";
+
+        // File Category Icons
+        public const string FileExe = "M4 4A2 2 0 0 1 6 2H14L20 8V20A2 2 0 0 1 18 22H6A2 2 0 0 1 4 20V4ZM13 3.5V9H18.5L13 3.5ZM8.5 13L11 15.5L8.5 18L7.1 16.6L8.2 15.5L7.1 14.4L8.5 13ZM12 17H16V18.5H12V17Z";
+        public const string FileDoc = "M6 2A2 2 0 0 0 4 4V20A2 2 0 0 0 6 22H18A2 2 0 0 0 20 20V8L14 2H6ZM13 3.5L18.5 9H13V3.5ZM8 12H16V13.6H8V12ZM8 15.5H16V17.1H8V15.5Z";
+        public const string FileArchive = "M6 2A2 2 0 0 0 4 4V20A2 2 0 0 0 6 22H18A2 2 0 0 0 20 20V4A2 2 0 0 0 18 2H6ZM11 4H13V6H11V4ZM9 6H11V8H9V6ZM11 8H13V10H11V8ZM9 10H11V12H9V10ZM10 14H14V19H10V14Z";
+        public const string FileMedia = "M19 3H5A2 2 0 0 0 3 5V19A2 2 0 0 0 5 21H19A2 2 0 0 0 21 19V5A2 2 0 0 0 19 3ZM8.5 10A1.5 1.5 0 1 1 10 8.5A1.5 1.5 0 0 1 8.5 10ZM5 18L9.5 12L12.8 16L15.2 13L19 18H5Z";
+
+        // Layout Mode Icons
+        public const string LayoutSidebar = "M3 4A2 2 0 0 1 5 2H19A2 2 0 0 1 21 4V20A2 2 0 0 1 19 22H5A2 2 0 0 1 3 20V4ZM5 4V20H9.5V4H5ZM11.5 4V20H19V4H11.5Z";
+        public const string LayoutCompact = "M3 4A2 2 0 0 1 5 2H19A2 2 0 0 1 21 4V20A2 2 0 0 1 19 22H5A2 2 0 0 1 3 20V4ZM5 4V20H7.5V4H5ZM9.5 4V20H19V4H9.5Z";
+        public const string LayoutTopbar = "M3 4A2 2 0 0 1 5 2H19A2 2 0 0 1 21 4V20A2 2 0 0 1 19 22H5A2 2 0 0 1 3 20V4ZM5 4V8.5H19V4H5ZM5 10.5V20H19V10.5H5Z";
+        public const string LayoutBottomDock = "M3 4A2 2 0 0 1 5 2H19A2 2 0 0 1 21 4V20A2 2 0 0 1 19 22H5A2 2 0 0 1 3 20V4ZM5 4V15.5H19V4H5ZM7 17.2H17V19.6H7V17.2Z";
+
+        public static string GetIconForCategory(string category)
+        {
+            return category switch
+            {
+                "Executable" or "macOS Binary" or "System Library" or "Script" => FileExe,
+                "Archive" => FileArchive,
+                "Media" => FileMedia,
+                _ => FileDoc
+            };
+        }
 
         public static PathIcon Create(string pathData, double size, IBrush foreground)
         {

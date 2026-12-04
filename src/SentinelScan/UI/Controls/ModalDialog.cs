@@ -1,8 +1,13 @@
+using System;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Transformation;
+using Avalonia.Threading;
 using SentinelScan.Themes;
 
 namespace SentinelScan.UI.Controls
@@ -38,7 +43,8 @@ namespace SentinelScan.UI.Controls
             var dialog = new Window
             {
                 Title = title,
-                Width = 460,
+                Icon = AppIconLoader.GetWindowIcon(),
+                Width = 470,
                 SizeToContent = SizeToContent.Height,
                 CanResize = false,
                 WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
@@ -49,25 +55,67 @@ namespace SentinelScan.UI.Controls
             {
                 Padding = new Thickness(24),
                 BorderBrush = p.BorderBrush,
-                BorderThickness = new Thickness(1)
+                BorderThickness = new Thickness(1),
+                Opacity = 0.0,
+                RenderTransformOrigin = RelativePoint.Center,
+                RenderTransform = TransformOperations.Parse("scale(0.96, 0.96)"),
+                Transitions = new Transitions
+                {
+                    new DoubleTransition
+                    {
+                        Property = Visual.OpacityProperty,
+                        Duration = TimeSpan.FromMilliseconds(170),
+                        Easing = new CubicEaseOut()
+                    },
+                    new TransformOperationsTransition
+                    {
+                        Property = Visual.RenderTransformProperty,
+                        Duration = TimeSpan.FromMilliseconds(180),
+                        Easing = new CubicEaseOut()
+                    }
+                }
             };
 
             var stack = new StackPanel { Spacing = 16 };
+
+            var headerRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 12,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            Color iconColor = isDanger ? p.Danger : p.Accent;
+            var iconBadge = new Border
+            {
+                Width = 34,
+                Height = 34,
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Color.FromArgb(40, iconColor.R, iconColor.G, iconColor.B)),
+                Child = SvgIcons.Create(
+                    isDanger ? SvgIcons.ShieldAlert : SvgIcons.ShieldCheck,
+                    18,
+                    new SolidColorBrush(iconColor))
+            };
 
             var titleBlock = new TextBlock
             {
                 Text = title,
                 FontSize = 17,
                 FontWeight = FontWeight.Bold,
-                Foreground = p.TextPrimaryBrush
+                Foreground = p.TextPrimaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
+            headerRow.Children.Add(iconBadge);
+            headerRow.Children.Add(titleBlock);
 
             var msgBlock = new TextBlock
             {
                 Text = message,
                 FontSize = 13,
                 Foreground = p.TextSecondaryBrush,
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 20
             };
 
             var buttonsRow = new StackPanel
@@ -80,7 +128,7 @@ namespace SentinelScan.UI.Controls
 
             if (!string.IsNullOrEmpty(cancelLabel))
             {
-                var cancelBtn = new ActionButton(cancelLabel, null, ActionButtonStyle.Surface, 98, 36, 7);
+                var cancelBtn = new ActionButton(cancelLabel, null, ActionButtonStyle.Surface, 102, 36, 8);
                 cancelBtn.Clicked += (_, _) =>
                 {
                     result = false;
@@ -93,9 +141,9 @@ namespace SentinelScan.UI.Controls
                 confirmLabel,
                 null,
                 isDanger ? ActionButtonStyle.Danger : ActionButtonStyle.PrimaryBlue,
-                118,
+                122,
                 36,
-                7);
+                8);
             okBtn.Clicked += (_, _) =>
             {
                 result = true;
@@ -103,12 +151,21 @@ namespace SentinelScan.UI.Controls
             };
             buttonsRow.Children.Add(okBtn);
 
-            stack.Children.Add(titleBlock);
+            stack.Children.Add(headerRow);
             stack.Children.Add(msgBlock);
             stack.Children.Add(buttonsRow);
 
             outer.Child = stack;
             dialog.Content = outer;
+
+            dialog.Opened += (_, _) =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    outer.Opacity = 1.0;
+                    outer.RenderTransform = TransformOperations.Parse("scale(1, 1)");
+                });
+            };
 
             if (owner != null)
             {

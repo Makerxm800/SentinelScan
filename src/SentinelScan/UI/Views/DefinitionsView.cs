@@ -21,7 +21,7 @@ namespace SentinelScan.UI.Views
         private readonly TextBlock _titleBlock;
         private readonly TextBlock _subtitleBlock;
 
-        private readonly ActionButton _toggleRuleBtn;
+        private readonly ActionButton _enableAllBtn;
         private readonly ActionButton _hashCalcBtn;
         private readonly ActionButton _importBtn;
         private readonly ActionButton _exportBtn;
@@ -44,58 +44,66 @@ namespace SentinelScan.UI.Views
 
             var rootGrid = new Grid
             {
-                Margin = new Thickness(30, 22, 30, 22),
-                RowDefinitions = new RowDefinitions("Auto,Auto,1.2*,Auto,Auto,*")
+                Margin = new Thickness(28, 20, 28, 20),
+                RowDefinitions = new RowDefinitions("Auto,Auto,1.3*,Auto,Auto,*")
             };
 
-            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 12) };
             _titleBlock = new TextBlock
             {
-                Text = "Heuristic Rules & SHA-256 Definitions",
-                FontSize = 26,
+                Text = "Heuristic Protection Rules & SHA-256 Signatures",
+                FontSize = 25,
                 FontWeight = FontWeight.Bold
             };
             _subtitleBlock = new TextBlock
             {
-                Text = "Manage built-in offline heuristic detection rules and custom SHA-256 blocklist signatures.",
-                FontSize = 13
+                Text = "Toggle individual offline detection modules directly with the switches on the right, or add custom SHA-256 threat signatures.",
+                FontSize = 12.5
             };
             headerStack.Children.Add(_titleBlock);
             headerStack.Children.Add(_subtitleBlock);
             Grid.SetRow(headerStack, 0);
 
             var toolbar = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-            _toggleRuleBtn = new ActionButton("Toggle Selected Rule", null, ActionButtonStyle.PrimaryBlue, 178, 38) { Margin = new Thickness(0, 0, 10, 8) };
-            _toggleRuleBtn.Clicked += (_, _) => ToggleSelectedRule();
+            _enableAllBtn = new ActionButton("Enable All Built-in Rules", SvgIcons.ShieldCheck, ActionButtonStyle.PrimaryBlue, 198, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _enableAllBtn.Clicked += (_, _) =>
+            {
+                foreach (DetectionRule rule in _definitions.Database.BuiltInRules)
+                {
+                    _definitions.SetRuleEnabled(rule.Id, true);
+                }
+                RefreshTables();
+                StatusMessageChanged?.Invoke(this, "All built-in protection rules enabled.");
+            };
 
-            _hashCalcBtn = new ActionButton("Compute File SHA-256...", SvgIcons.Scan, ActionButtonStyle.Surface, 198, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _hashCalcBtn = new ActionButton("Inspect File SHA-256 & Entropy...", SvgIcons.Scan, ActionButtonStyle.Surface, 232, 38) { Margin = new Thickness(0, 0, 10, 8) };
             _hashCalcBtn.Clicked += async (_, _) => await ComputeFileHashAsync();
 
-            _importBtn = new ActionButton("Import Pack...", null, ActionButtonStyle.Surface, 136, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _importBtn = new ActionButton("Import Pack...", SvgIcons.Folder, ActionButtonStyle.Surface, 140, 38) { Margin = new Thickness(0, 0, 10, 8) };
             _importBtn.Clicked += async (_, _) => await ImportPackAsync();
 
-            _exportBtn = new ActionButton("Export Pack...", null, ActionButtonStyle.Surface, 136, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _exportBtn = new ActionButton("Export Pack...", SvgIcons.FileDoc, ActionButtonStyle.Surface, 140, 38) { Margin = new Thickness(0, 0, 10, 8) };
             _exportBtn.Clicked += async (_, _) => await ExportPackAsync();
 
-            toolbar.Children.Add(_toggleRuleBtn);
+            toolbar.Children.Add(_enableAllBtn);
             toolbar.Children.Add(_hashCalcBtn);
             toolbar.Children.Add(_importBtn);
             toolbar.Children.Add(_exportBtn);
             Grid.SetRow(toolbar, 1);
 
             _rulesTable = new ModernTableWidget(
-                new TableColumnSpec("State", new GridLength(95)),
-                new TableColumnSpec("Severity", new GridLength(100)),
-                new TableColumnSpec("Rule ID", new GridLength(175)),
-                new TableColumnSpec("Category", new GridLength(155)),
-                new TableColumnSpec("Description", new GridLength(2.2, GridUnitType.Star)));
+                new TableColumnSpec("Severity", new GridLength(108)),
+                new TableColumnSpec("Protection Module", new GridLength(185)),
+                new TableColumnSpec("Category", new GridLength(145)),
+                new TableColumnSpec("What This Rule Protects Against", new GridLength(2.2, GridUnitType.Star)),
+                new TableColumnSpec("Active", new GridLength(76)));
             _rulesTable.Margin = new Thickness(0, 0, 0, 16);
             Grid.SetRow(_rulesTable, 2);
 
             _customHeader = new TextBlock
             {
-                Text = "Custom SHA-256 Blocklist Signatures",
-                FontSize = 14.5,
+                Text = "Custom SHA-256 Threat Blocklist",
+                FontSize = 14,
                 FontWeight = FontWeight.SemiBold,
                 Margin = new Thickness(0, 0, 0, 8)
             };
@@ -104,7 +112,7 @@ namespace SentinelScan.UI.Views
             var inputRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
             _sha256Box = new TextBox
             {
-                Watermark = "64-character SHA-256 hex digest...",
+                Watermark = "Paste 64-character SHA-256 hex digest to block...",
                 Width = 380,
                 Height = 36,
                 CornerRadius = new CornerRadius(7),
@@ -113,14 +121,14 @@ namespace SentinelScan.UI.Views
             };
             _labelBox = new TextBox
             {
-                Watermark = "Label (e.g. Custom.BlockedPayload)",
-                Width = 220,
+                Watermark = "Threat label (e.g. Custom.BlockedDropper)",
+                Width = 230,
                 Height = 36,
                 CornerRadius = new CornerRadius(7),
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 8)
             };
-            _addHashBtn = new ActionButton("Add SHA-256", null, ActionButtonStyle.PrimaryBlue, 128, 36) { Margin = new Thickness(0, 0, 10, 8) };
+            _addHashBtn = new ActionButton("Block SHA-256", SvgIcons.ShieldAlert, ActionButtonStyle.PrimaryBlue, 144, 36) { Margin = new Thickness(0, 0, 10, 8) };
             _addHashBtn.Clicked += async (_, _) => await AddHashAsync();
 
             _removeHashBtn = new ActionButton("Remove Selected", null, ActionButtonStyle.Danger, 146, 36) { Margin = new Thickness(0, 0, 10, 8) };
@@ -133,10 +141,13 @@ namespace SentinelScan.UI.Views
             Grid.SetRow(inputRow, 4);
 
             _hashesTable = new ModernTableWidget(
-                new TableColumnSpec("Severity", new GridLength(105)),
-                new TableColumnSpec("Label", new GridLength(1.2, GridUnitType.Star)),
+                new TableColumnSpec("Severity", new GridLength(110)),
+                new TableColumnSpec("Threat Label", new GridLength(1.2, GridUnitType.Star)),
                 new TableColumnSpec("SHA-256 Digest", new GridLength(2.4, GridUnitType.Star)),
-                new TableColumnSpec("Added (UTC)", new GridLength(150)));
+                new TableColumnSpec("Added (UTC)", new GridLength(150)))
+            {
+                EmptyMessage = "No custom blocked SHA-256 hashes added yet."
+            };
             Grid.SetRow(_hashesTable, 5);
 
             rootGrid.Children.Add(headerStack);
@@ -158,18 +169,38 @@ namespace SentinelScan.UI.Views
 
             foreach (DetectionRule rule in _definitions.Database.BuiltInRules)
             {
-                Color stateColor = rule.Enabled ? p.Success : p.TextMuted;
+                DetectionRule captured = rule;
+                Color sevColor = rule.Severity switch
+                {
+                    ThreatSeverity.Critical => p.Danger,
+                    ThreatSeverity.High => Color.FromRgb(255, 114, 76),
+                    ThreatSeverity.Medium => p.Warning,
+                    _ => p.Accent
+                };
+
+                var toggle = new ModernToggleSwitch(rule.Enabled)
+                {
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                toggle.Toggled += (_, enabled) =>
+                {
+                    _definitions.SetRuleEnabled(captured.Id, enabled);
+                    StatusMessageChanged?.Invoke(this, $"Protection module '{captured.Name}' {(enabled ? "enabled" : "disabled")}.");
+                };
+
                 _rulesTable.AddRow(
                     rule,
                     new[]
                     {
-                        rule.Enabled ? "ENABLED" : "OFF",
                         rule.Severity.ToString().ToUpperInvariant(),
-                        rule.Id,
+                        rule.Name,
                         rule.Category,
-                        rule.Description
+                        rule.Description,
+                        string.Empty
                     },
-                    stateColor);
+                    sevColor,
+                    firstCellIconSvg: rule.Severity >= ThreatSeverity.High ? SvgIcons.ShieldAlert : SvgIcons.ShieldCheck,
+                    trailingCustomControl: toggle);
             }
 
             _hashesTable.ClearRows();
@@ -184,17 +215,8 @@ namespace SentinelScan.UI.Views
                         h.Sha256,
                         h.AddedUtc.ToString("yyyy-MM-dd HH:mm")
                     },
-                    p.Danger);
-            }
-        }
-
-        private void ToggleSelectedRule()
-        {
-            if (_rulesTable.SelectedTag is DetectionRule rule)
-            {
-                _definitions.SetRuleEnabled(rule.Id, !rule.Enabled);
-                RefreshTables();
-                StatusMessageChanged?.Invoke(this, $"Rule '{rule.Id}' {(rule.Enabled ? "enabled" : "disabled")}.");
+                    p.Danger,
+                    firstCellIconSvg: SvgIcons.ShieldAlert);
             }
         }
 
@@ -230,8 +252,8 @@ namespace SentinelScan.UI.Views
 
                 await ModalDialog.ShowInfoAsync(
                     OwnerWindow,
-                    "SHA-256 Computed",
-                    $"File: {Path.GetFileName(path)}\nSHA-256: {sha}\nShannon Entropy: {ent:F2} / 8.00\n\n(Copied to clipboard and placed in the input field.)");
+                    "File Fingerprint Computed",
+                    $"File: {Path.GetFileName(path)}\nPath: {path}\nSHA-256: {sha}\nShannon Entropy: {ent:F2} / 8.00\n\n(SHA-256 copied to clipboard.)");
             }
             catch (Exception ex)
             {
@@ -253,7 +275,7 @@ namespace SentinelScan.UI.Views
                 _sha256Box.Text = string.Empty;
                 _labelBox.Text = string.Empty;
                 RefreshTables();
-                StatusMessageChanged?.Invoke(this, $"Added SHA-256 {sha.Substring(0, 12)}... to blocklist.");
+                StatusMessageChanged?.Invoke(this, $"Added SHA-256 {sha.Substring(0, 12)}... to custom blocklist.");
             }
             else
             {
@@ -353,7 +375,7 @@ namespace SentinelScan.UI.Views
             _labelBox.BorderBrush = p.BorderBrush;
             _labelBox.Foreground = p.TextPrimaryBrush;
 
-            _toggleRuleBtn.RefreshColors();
+            _enableAllBtn.RefreshColors();
             _hashCalcBtn.RefreshColors();
             _importBtn.RefreshColors();
             _exportBtn.RefreshColors();

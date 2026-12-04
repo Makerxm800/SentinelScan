@@ -2,16 +2,18 @@ name: Build Windows (.exe) & macOS (.app)
 
 on:
   push:
-    branches: [ "**" ]
+    branches-ignore: [ "main" ]
     tags: [ "v*" ]
-  pull_request:
-    branches: [ "main" ]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional GitHub release tag to upload binaries to (e.g. v6.2.0)"
+        description: "Optional GitHub release tag to upload binaries to (e.g. v6.3.0)"
         required: false
         type: string
+
+concurrency:
+  group: sentinelscan-ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: write
@@ -99,6 +101,7 @@ jobs:
 
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp -R "${PUB_DIR}/." "${APP_DIR}/Contents/MacOS/"
+            cp "src/SentinelScan/Assets/SentinelScan.icns" "${APP_DIR}/Contents/Resources/SentinelScan.icns"
             chmod +x "${APP_DIR}/Contents/MacOS/SentinelScan"
 
             cat > "${APP_DIR}/Contents/Info.plist" << 'PLIST'
@@ -113,12 +116,14 @@ jobs:
             <key>CFBundleIdentifier</key>
             <string>io.sentinelscan.desktop</string>
             <key>CFBundleVersion</key>
-            <string>6.2.0</string>
+            <string>6.3.0</string>
             <key>CFBundleShortVersionString</key>
-            <string>6.2.0</string>
+            <string>6.3.0</string>
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleExecutable</key>
+            <string>SentinelScan</string>
+            <key>CFBundleIconFile</key>
             <string>SentinelScan</string>
             <key>LSMinimumSystemVersion</key>
             <string>12.0</string>

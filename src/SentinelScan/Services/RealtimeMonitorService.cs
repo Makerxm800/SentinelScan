@@ -9,6 +9,12 @@ namespace SentinelScan.Services
 {
     public sealed class RealtimeMonitorService : IDisposable
     {
+        private static readonly HashSet<string> NoiseCacheExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".tmp", ".temp", ".etl", ".lock", ".lck", ".sp0", ".sp1", ".sp2",
+            ".crdownload", ".part", ".opdownload", ".journal", ".wal", ".shm", ".DS_Store"
+        };
+
         private readonly AppDataStore _store;
         private readonly HeuristicScannerService _scanner;
         private readonly QuarantineService _quarantine;
@@ -38,6 +44,14 @@ namespace SentinelScan.Services
             lock (_syncLock)
             {
                 return new List<RealtimeEvent>(_eventLog);
+            }
+        }
+
+        public void ClearLog()
+        {
+            lock (_syncLock)
+            {
+                _eventLog.Clear();
             }
         }
 
@@ -105,6 +119,43 @@ namespace SentinelScan.Services
             QueueInspection(e.FullPath, "Renamed");
         }
 
+        private bool IsHarmlessCacheChurn(string fullPath)
+        {
+            if (!_store.Settings.FilterHarmlessCacheNoise)
+            {
+                return false;
+            }
+
+            string fileName = Path.GetFileName(fullPath);
+            string ext = Path.GetExtension(fullPath);
+            if (string.IsNullOrEmpty(fileName))
+            {
+                return true;
+            }
+
+            if (fileName.StartsWith("~$", StringComparison.Ordinal) || fileName.StartsWith(".", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (NoiseCacheExtensions.Contains(ext))
+            {
+                return true;
+            }
+
+            // Skip frequent internal log churn inside app history/cache subfolders unless executable
+            if ((string.Equals(ext, ".log", StringComparison.OrdinalIgnoreCase) || string.Equals(fileName, "splog.txt", StringComparison.OrdinalIgnoreCase)) &&
+                (fullPath.Contains("\\history\\", StringComparison.OrdinalIgnoreCase) ||
+                 fullPath.Contains("/history/", StringComparison.OrdinalIgnoreCase) ||
+                 fullPath.Contains("\\cache\\", StringComparison.OrdinalIgnoreCase) ||
+                 fullPath.Contains("/cache/", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
         private void QueueInspection(string fullPath, string eventType)
         {
             if (string.IsNullOrWhiteSpace(fullPath))
@@ -117,8 +168,13 @@ namespace SentinelScan.Services
                 return;
             }
 
+            if (IsHarmlessCacheChurn(fullPath))
+            {
+                return;
+            }
+
             DateTime now = DateTime.UtcNow;
-            if (_recentEvents.TryGetValue(fullPath, out DateTime prev) && (now - prev).TotalSeconds < 2.5)
+            if (_recentEvents.TryGetValue(fullPath, out DateTime prev) && (now - prev).TotalSeconds < 3.0)
             {
                 return;
             }
@@ -126,38 +182,56 @@ namespace SentinelScan.Services
 
             Task.Run(async () =>
             {
-                // Brief delay so newly written files release exclusive write locks
-                await Task.Delay(350).ConfigureAwait(false);
+                await Task.Delay(380).ConfigureAwait(false);
 
                 if (!File.Exists(fullPath))
                 {
                     return;
                 }
 
-                ScanFinding? finding = _scanner.ScanSingleFile(fullPath);
+                InspectedFileRecord? rec = _scanner.InspectSingleFileDetailed(fullPath);
+                if (rec == null)
+                {
+                    return;
+                }
+
                 RealtimeEvent evt;
 
-                if (finding == null)
+                if (rec.LinkedFinding == null)
                 {
                     evt = new RealtimeEvent
                     {
                         TimestampLocal = DateTime.Now,
                         EventType = eventType,
-                        FilePath = fullPath,
-                        Status = "Clean",
+                        FilePath = rec.FilePath,
+                        FileName = rec.FileName,
+                        FileCategory = rec.FileCategory,
+                        BinaryFormat = rec.BinaryFormat,
+                        FileSizeBytes = rec.FileSizeBytes,
+                        Status = rec.Outcome == InspectedFileOutcome.TrustedAllowlist ? "Trusted" : "Clean",
                         Severity = null,
-                        Detail = "Passed heuristic checks"
+                        RiskScore = 0,
+                        Entropy = rec.Entropy,
+                        Sha256 = rec.Sha256,
+                        RuleName = rec.RuleName,
+                        Detail = rec.Reason,
+                        ActionTaken = rec.ActionTaken,
+                        Quarantined = false
                     };
                 }
                 else
                 {
-                    string actionNote = finding.RuleName;
+                    ScanFinding finding = rec.LinkedFinding;
+                    bool wasQuarantined = false;
+                    string actionNote = "Alert raised · File left untouched awaiting user review";
+
                     if (finding.Severity == ThreatSeverity.Critical && _store.Settings.AutoQuarantineCriticalRealtime)
                     {
                         _quarantine.QuarantineFile(fullPath, finding.RuleName, finding.Severity, out string? qErr);
                         if (string.IsNullOrEmpty(qErr))
                         {
-                            actionNote += " (Auto-quarantined)";
+                            wasQuarantined = true;
+                            actionNote = "Auto-quarantined immediately into encrypted .qvault container";
                         }
                     }
 
@@ -165,10 +239,20 @@ namespace SentinelScan.Services
                     {
                         TimestampLocal = DateTime.Now,
                         EventType = eventType,
-                        FilePath = fullPath,
-                        Status = $"Flagged ({finding.Severity})",
+                        FilePath = rec.FilePath,
+                        FileName = rec.FileName,
+                        FileCategory = rec.FileCategory,
+                        BinaryFormat = rec.BinaryFormat,
+                        FileSizeBytes = rec.FileSizeBytes,
+                        Status = wasQuarantined ? "Quarantined" : $"Risk ({finding.Severity})",
                         Severity = finding.Severity,
-                        Detail = actionNote
+                        RiskScore = finding.RiskScore,
+                        Entropy = finding.Entropy,
+                        Sha256 = finding.Sha256,
+                        RuleName = finding.RuleName,
+                        Detail = finding.Reason,
+                        ActionTaken = actionNote,
+                        Quarantined = wasQuarantined
                     };
                 }
 
