@@ -29,13 +29,16 @@ namespace SentinelScan.Services
 
         public AppDataStore()
         {
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrWhiteSpace(localAppData))
+            string appDataRoot = OperatingSystem.IsMacOS()
+                ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+                : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+            if (string.IsNullOrWhiteSpace(appDataRoot))
             {
-                localAppData = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                appDataRoot = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             }
 
-            BaseDirectory = Path.Combine(localAppData, "SentinelScan");
+            BaseDirectory = Path.Combine(appDataRoot, "SentinelScan");
             QuarantineDirectory = Path.Combine(BaseDirectory, "Quarantine");
             ReportsDirectory = Path.Combine(BaseDirectory, "Reports");
             BackupsDirectory = Path.Combine(BaseDirectory, "Backups");

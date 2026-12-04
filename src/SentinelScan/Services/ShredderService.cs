@@ -41,6 +41,21 @@ namespace SentinelScan.Services
                 return false;
             }
 
+            if (OperatingSystem.IsMacOS())
+            {
+                if (fullPath.StartsWith("/System/", StringComparison.Ordinal) ||
+                    fullPath.StartsWith("/Library/", StringComparison.Ordinal) ||
+                    fullPath.StartsWith("/Applications/", StringComparison.Ordinal) ||
+                    fullPath.StartsWith("/usr/", StringComparison.Ordinal) ||
+                    fullPath.StartsWith("/bin/", StringComparison.Ordinal) ||
+                    fullPath.StartsWith("/sbin/", StringComparison.Ordinal))
+                {
+                    reason = "Shredding macOS system or /Applications binaries is blocked for OS safety.";
+                    return false;
+                }
+                return true;
+            }
+
             string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);

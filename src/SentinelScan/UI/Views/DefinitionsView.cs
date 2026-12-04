@@ -1,7 +1,12 @@
 using System;
-using System.Drawing;
+using System.Collections.Generic;
 using System.IO;
-using System.Windows.Forms;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -13,22 +18,23 @@ namespace SentinelScan.UI.Views
     {
         private readonly DefinitionsService _definitions;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
 
-        private readonly ModernButton _toggleRuleBtn;
-        private readonly ModernButton _hashFileBtn;
-        private readonly ModernButton _importBtn;
-        private readonly ModernButton _exportBtn;
+        private readonly ActionButton _toggleRuleBtn;
+        private readonly ActionButton _hashCalcBtn;
+        private readonly ActionButton _importBtn;
+        private readonly ActionButton _exportBtn;
 
-        private readonly DataGridView _rulesGrid;
+        private readonly ModernTableWidget _rulesTable;
 
-        private readonly Label _customHashHeader;
-        private readonly TextBox _sha256Input;
-        private readonly TextBox _hashLabelInput;
-        private readonly ModernButton _addBlockHashBtn;
-        private readonly ModernButton _removeBlockHashBtn;
-        private readonly DataGridView _hashesGrid;
+        private readonly TextBlock _customHeader;
+        private readonly TextBox _sha256Box;
+        private readonly TextBox _labelBox;
+        private readonly ActionButton _addHashBtn;
+        private readonly ActionButton _removeHashBtn;
+
+        private readonly ModernTableWidget _hashesTable;
 
         public event EventHandler<string>? StatusMessageChanged;
 
@@ -36,307 +42,295 @@ namespace SentinelScan.UI.Views
         {
             _definitions = definitions;
 
-            _titleLabel = new Label
+            var rootGrid = new Grid
+            {
+                Margin = new Thickness(30, 22, 30, 22),
+                RowDefinitions = new RowDefinitions("Auto,Auto,1.2*,Auto,Auto,*")
+            };
+
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            _titleBlock = new TextBlock
             {
                 Text = "Heuristic Rules & SHA-256 Definitions",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
-                Text = "Manage offline heuristic detection rules and custom SHA-256 blocklist signatures — 100% local, zero cloud queries.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = "Manage built-in offline heuristic detection rules and custom SHA-256 blocklist signatures.",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+            Grid.SetRow(headerStack, 0);
 
-            _toggleRuleBtn = new ModernButton
-            {
-                Text = "Toggle Selected Rule",
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(28, 96),
-                Size = new Size(176, 36)
-            };
-            _toggleRuleBtn.Click += (_, _) => ToggleSelectedRule();
+            var toolbar = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+            _toggleRuleBtn = new ActionButton("Toggle Selected Rule", null, ActionButtonStyle.PrimaryBlue, 178, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _toggleRuleBtn.Clicked += (_, _) => ToggleSelectedRule();
 
-            _hashFileBtn = new ModernButton
-            {
-                Text = "Compute File SHA-256...",
-                Icon = UiIcon.Scan,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(214, 96),
-                Size = new Size(192, 36)
-            };
-            _hashFileBtn.Click += (_, _) => ComputeLocalFileHash();
+            _hashCalcBtn = new ActionButton("Compute File SHA-256...", SvgIcons.Scan, ActionButtonStyle.Surface, 198, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _hashCalcBtn.Clicked += async (_, _) => await ComputeFileHashAsync();
 
-            _importBtn = new ModernButton
-            {
-                Text = "Import Pack...",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(416, 96),
-                Size = new Size(132, 36)
-            };
-            _importBtn.Click += (_, _) => ImportDefinitionsPack();
+            _importBtn = new ActionButton("Import Pack...", null, ActionButtonStyle.Surface, 136, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _importBtn.Clicked += async (_, _) => await ImportPackAsync();
 
-            _exportBtn = new ModernButton
-            {
-                Text = "Export Pack...",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(558, 96),
-                Size = new Size(132, 36)
-            };
-            _exportBtn.Click += (_, _) => ExportDefinitionsPack();
+            _exportBtn = new ActionButton("Export Pack...", null, ActionButtonStyle.Surface, 136, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _exportBtn.Clicked += async (_, _) => await ExportPackAsync();
 
-            _rulesGrid = StyledGridHelper.CreateThemedGrid();
-            _rulesGrid.Location = new Point(28, 144);
-            _rulesGrid.Size = new Size(920, 235);
-            _rulesGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            toolbar.Children.Add(_toggleRuleBtn);
+            toolbar.Children.Add(_hashCalcBtn);
+            toolbar.Children.Add(_importBtn);
+            toolbar.Children.Add(_exportBtn);
+            Grid.SetRow(toolbar, 1);
 
-            _rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "State", FillWeight = 10 });
-            _rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Severity", FillWeight = 11 });
-            _rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Rule ID", FillWeight = 18 });
-            _rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Category", FillWeight = 16 });
-            _rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Description", FillWeight = 45 });
+            _rulesTable = new ModernTableWidget(
+                new TableColumnSpec("State", new GridLength(95)),
+                new TableColumnSpec("Severity", new GridLength(100)),
+                new TableColumnSpec("Rule ID", new GridLength(175)),
+                new TableColumnSpec("Category", new GridLength(155)),
+                new TableColumnSpec("Description", new GridLength(2.2, GridUnitType.Star)));
+            _rulesTable.Margin = new Thickness(0, 0, 0, 16);
+            Grid.SetRow(_rulesTable, 2);
 
-            _customHashHeader = new Label
+            _customHeader = new TextBlock
             {
                 Text = "Custom SHA-256 Blocklist Signatures",
-                Font = new Font("Segoe UI Semibold", 11f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 394)
+                FontSize = 14.5,
+                FontWeight = FontWeight.SemiBold,
+                Margin = new Thickness(0, 0, 0, 8)
             };
+            Grid.SetRow(_customHeader, 3);
 
-            _sha256Input = new TextBox
+            var inputRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            _sha256Box = new TextBox
             {
-                PlaceholderText = "64-character SHA-256 hex digest...",
-                Font = new Font("Consolas", 9.25f),
-                Location = new Point(28, 424),
-                Size = new Size(410, 30)
+                Watermark = "64-character SHA-256 hex digest...",
+                Width = 380,
+                Height = 36,
+                CornerRadius = new CornerRadius(7),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 8)
             };
-
-            _hashLabelInput = new TextBox
+            _labelBox = new TextBox
             {
-                PlaceholderText = "Rule label (e.g. Custom.SuspiciousDropper)",
-                Font = new Font("Segoe UI", 9.25f),
-                Location = new Point(448, 424),
-                Size = new Size(220, 30)
+                Watermark = "Label (e.g. Custom.BlockedPayload)",
+                Width = 220,
+                Height = 36,
+                CornerRadius = new CornerRadius(7),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 8)
             };
+            _addHashBtn = new ActionButton("Add SHA-256", null, ActionButtonStyle.PrimaryBlue, 128, 36) { Margin = new Thickness(0, 0, 10, 8) };
+            _addHashBtn.Clicked += async (_, _) => await AddHashAsync();
 
-            _addBlockHashBtn = new ModernButton
-            {
-                Text = "Add SHA-256",
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(678, 420),
-                Size = new Size(124, 34)
-            };
-            _addBlockHashBtn.Click += (_, _) => AddCustomBlockHash();
+            _removeHashBtn = new ActionButton("Remove Selected", null, ActionButtonStyle.Danger, 146, 36) { Margin = new Thickness(0, 0, 10, 8) };
+            _removeHashBtn.Clicked += (_, _) => RemoveSelectedHash();
 
-            _removeBlockHashBtn = new ModernButton
-            {
-                Text = "Remove Selected",
-                Variant = ButtonVariant.Danger,
-                Location = new Point(810, 420),
-                Size = new Size(138, 34)
-            };
-            _removeBlockHashBtn.Click += (_, _) => RemoveSelectedBlockHash();
+            inputRow.Children.Add(_sha256Box);
+            inputRow.Children.Add(_labelBox);
+            inputRow.Children.Add(_addHashBtn);
+            inputRow.Children.Add(_removeHashBtn);
+            Grid.SetRow(inputRow, 4);
 
-            _hashesGrid = StyledGridHelper.CreateThemedGrid();
-            _hashesGrid.Location = new Point(28, 464);
-            _hashesGrid.Size = new Size(920, 170);
-            _hashesGrid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _hashesTable = new ModernTableWidget(
+                new TableColumnSpec("Severity", new GridLength(105)),
+                new TableColumnSpec("Label", new GridLength(1.2, GridUnitType.Star)),
+                new TableColumnSpec("SHA-256 Digest", new GridLength(2.4, GridUnitType.Star)),
+                new TableColumnSpec("Added (UTC)", new GridLength(150)));
+            Grid.SetRow(_hashesTable, 5);
 
-            _hashesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Label", FillWeight = 24 });
-            _hashesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Severity", FillWeight = 12 });
-            _hashesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "SHA-256 Digest", FillWeight = 48 });
-            _hashesGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Added (UTC)", FillWeight = 16 });
+            rootGrid.Children.Add(headerStack);
+            rootGrid.Children.Add(toolbar);
+            rootGrid.Children.Add(_rulesTable);
+            rootGrid.Children.Add(_customHeader);
+            rootGrid.Children.Add(inputRow);
+            rootGrid.Children.Add(_hashesTable);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_toggleRuleBtn);
-            Controls.Add(_hashFileBtn);
-            Controls.Add(_importBtn);
-            Controls.Add(_exportBtn);
-            Controls.Add(_rulesGrid);
-            Controls.Add(_customHashHeader);
-            Controls.Add(_sha256Input);
-            Controls.Add(_hashLabelInput);
-            Controls.Add(_addBlockHashBtn);
-            Controls.Add(_removeBlockHashBtn);
-            Controls.Add(_hashesGrid);
-
+            Content = rootGrid;
             RefreshTables();
             ApplyTheme(ThemeManager.Current);
         }
 
         public void RefreshTables()
         {
-            _rulesGrid.Rows.Clear();
+            ThemePalette p = ThemeManager.Current;
+            _rulesTable.ClearRows();
+
             foreach (DetectionRule rule in _definitions.Database.BuiltInRules)
             {
-                int idx = _rulesGrid.Rows.Add(
-                    rule.Enabled ? "Enabled" : "Disabled",
-                    rule.Severity.ToString().ToUpperInvariant(),
-                    rule.Id,
-                    rule.Category,
-                    rule.Description);
-
-                DataGridViewRow row = _rulesGrid.Rows[idx];
-                row.Tag = rule;
-                row.Cells[0].Style.ForeColor = rule.Enabled
-                    ? ThemeManager.Current.Success
-                    : ThemeManager.Current.TextMuted;
+                Color stateColor = rule.Enabled ? p.Success : p.TextMuted;
+                _rulesTable.AddRow(
+                    rule,
+                    new[]
+                    {
+                        rule.Enabled ? "ENABLED" : "OFF",
+                        rule.Severity.ToString().ToUpperInvariant(),
+                        rule.Id,
+                        rule.Category,
+                        rule.Description
+                    },
+                    stateColor);
             }
 
-            _hashesGrid.Rows.Clear();
+            _hashesTable.ClearRows();
             foreach (CustomHashRule h in _definitions.Database.BlocklistHashes)
             {
-                int idx = _hashesGrid.Rows.Add(
-                    h.Label,
-                    h.Severity.ToString().ToUpperInvariant(),
-                    h.Sha256,
-                    h.AddedUtc.ToString("yyyy-MM-dd HH:mm"));
-                _hashesGrid.Rows[idx].Tag = h;
+                _hashesTable.AddRow(
+                    h,
+                    new[]
+                    {
+                        h.Severity.ToString().ToUpperInvariant(),
+                        h.Label,
+                        h.Sha256,
+                        h.AddedUtc.ToString("yyyy-MM-dd HH:mm")
+                    },
+                    p.Danger);
             }
         }
 
         private void ToggleSelectedRule()
         {
-            if (_rulesGrid.SelectedRows.Count == 0 || _rulesGrid.SelectedRows[0].Tag is not DetectionRule rule)
+            if (_rulesTable.SelectedTag is DetectionRule rule)
             {
-                return;
+                _definitions.SetRuleEnabled(rule.Id, !rule.Enabled);
+                RefreshTables();
+                StatusMessageChanged?.Invoke(this, $"Rule '{rule.Id}' {(rule.Enabled ? "enabled" : "disabled")}.");
             }
-
-            _definitions.SetRuleEnabled(rule.Id, !rule.Enabled);
-            RefreshTables();
-            StatusMessageChanged?.Invoke(this, $"Rule '{rule.Id}' {(rule.Enabled ? "enabled" : "disabled")}.");
         }
 
-        private void ComputeLocalFileHash()
+        private async Task ComputeFileHashAsync()
         {
-            using var ofd = new OpenFileDialog
-            {
-                Title = "Select a file to compute its SHA-256 digest",
-                Filter = "All Files (*.*)|*.*"
-            };
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
 
-            if (ofd.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(ofd.FileName))
+            IReadOnlyList<IStorageFile> picked = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                return;
-            }
+                Title = "Select a file to compute SHA-256 & Shannon entropy",
+                AllowMultiple = false
+            });
+
+            if (picked.Count == 0) return;
+            string? path = picked[0].TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
 
             try
             {
-                string sha = DefinitionsService.ComputeFileSha256(ofd.FileName);
-                double ent = HeuristicScannerService.CalculateFileEntropy(ofd.FileName);
-                _sha256Input.Text = sha;
-                if (string.IsNullOrWhiteSpace(_hashLabelInput.Text))
+                string sha = DefinitionsService.ComputeFileSha256(path);
+                double ent = HeuristicScannerService.CalculateFileEntropy(path);
+                _sha256Box.Text = sha;
+                if (string.IsNullOrWhiteSpace(_labelBox.Text))
                 {
-                    _hashLabelInput.Text = "Custom." + Path.GetFileName(ofd.FileName);
+                    _labelBox.Text = "Custom." + Path.GetFileName(path);
                 }
 
-                Clipboard.SetText(sha);
-                MessageBox.Show(
-                    this,
-                    $"File: {Path.GetFileName(ofd.FileName)}\nSHA-256: {sha}\nShannon Entropy: {ent:F2} / 8.00\n\n(SHA-256 copied to clipboard and populated into the input box.)",
-                    "SHA-256 Hash Computed",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                if (top.Clipboard != null)
+                {
+                    await top.Clipboard.SetTextAsync(sha);
+                }
+
+                await ModalDialog.ShowInfoAsync(
+                    OwnerWindow,
+                    "SHA-256 Computed",
+                    $"File: {Path.GetFileName(path)}\nSHA-256: {sha}\nShannon Entropy: {ent:F2} / 8.00\n\n(Copied to clipboard and placed in the input field.)");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Could not read file: {ex.Message}", "Hash Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Hash Error", ex.Message);
             }
         }
 
-        private void AddCustomBlockHash()
+        private async Task AddHashAsync()
         {
-            string sha = DefinitionsService.NormalizeSha256(_sha256Input.Text);
+            string sha = DefinitionsService.NormalizeSha256(_sha256Box.Text);
             if (string.IsNullOrEmpty(sha))
             {
-                MessageBox.Show(this, "Enter a valid 64-character hexadecimal SHA-256 hash.", "Invalid SHA-256", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Invalid SHA-256", "Enter a valid 64-character hexadecimal SHA-256 digest.");
                 return;
             }
 
-            if (_definitions.AddBlocklistHash(sha, _hashLabelInput.Text, ThreatSeverity.Critical))
+            if (_definitions.AddBlocklistHash(sha, _labelBox.Text ?? string.Empty, ThreatSeverity.Critical))
             {
-                _sha256Input.Clear();
-                _hashLabelInput.Clear();
+                _sha256Box.Text = string.Empty;
+                _labelBox.Text = string.Empty;
                 RefreshTables();
                 StatusMessageChanged?.Invoke(this, $"Added SHA-256 {sha.Substring(0, 12)}... to blocklist.");
             }
             else
             {
-                MessageBox.Show(this, "This SHA-256 hash is already present in the blocklist.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "This SHA-256 digest is already in the blocklist.");
             }
         }
 
-        private void RemoveSelectedBlockHash()
+        private void RemoveSelectedHash()
         {
-            if (_hashesGrid.SelectedRows.Count == 0 || _hashesGrid.SelectedRows[0].Tag is not CustomHashRule rule)
+            if (_hashesTable.SelectedTag is CustomHashRule h)
             {
-                return;
+                _definitions.RemoveBlocklistHash(h.Sha256);
+                RefreshTables();
+                StatusMessageChanged?.Invoke(this, $"Removed '{h.Label}' from blocklist.");
             }
-
-            _definitions.RemoveBlocklistHash(rule.Sha256);
-            RefreshTables();
-            StatusMessageChanged?.Invoke(this, $"Removed '{rule.Label}' from blocklist.");
         }
 
-        private void ImportDefinitionsPack()
+        private async Task ImportPackAsync()
         {
-            using var ofd = new OpenFileDialog
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
+
+            IReadOnlyList<IStorageFile> picked = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = "Import SentinelScan Definitions JSON",
-                Filter = "JSON Files (*.json)|*.json"
-            };
+                AllowMultiple = false,
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType("JSON") { Patterns = new[] { "*.json" } }
+                }
+            });
 
-            if (ofd.ShowDialog(this) != DialogResult.OK)
-            {
-                return;
-            }
+            if (picked.Count == 0) return;
+            string? path = picked[0].TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
 
             try
             {
-                if (_definitions.ImportDatabase(ofd.FileName))
+                if (_definitions.ImportDatabase(path))
                 {
                     RefreshTables();
                     StatusMessageChanged?.Invoke(this, "Imported definitions database successfully.");
                 }
                 else
                 {
-                    MessageBox.Show(this, "Selected JSON file does not match the SentinelScan definitions schema.", "Import Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    await ModalDialog.ShowInfoAsync(OwnerWindow, "Import Failed", "Selected JSON file does not match the SentinelScan definitions format.");
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Import error: {ex.Message}", "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Import Error", ex.Message);
             }
         }
 
-        private void ExportDefinitionsPack()
+        private async Task ExportPackAsync()
         {
-            using var sfd = new SaveFileDialog
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
+
+            IStorageFile? outFile = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Export SentinelScan Definitions JSON",
-                Filter = "JSON Files (*.json)|*.json",
-                FileName = "SentinelScan_Definitions.json"
-            };
+                SuggestedFileName = "SentinelScan_Definitions.json",
+                DefaultExtension = "json"
+            });
 
-            if (sfd.ShowDialog(this) != DialogResult.OK)
-            {
-                return;
-            }
+            string? path = outFile?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) return;
 
             try
             {
-                _definitions.ExportDatabase(sfd.FileName);
-                StatusMessageChanged?.Invoke(this, $"Exported definitions to {Path.GetFileName(sfd.FileName)}.");
+                _definitions.ExportDatabase(path);
+                StatusMessageChanged?.Invoke(this, $"Exported definitions to {Path.GetFileName(path)}.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Export error: {ex.Message}", "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Export Error", ex.Message);
             }
         }
 
@@ -345,21 +339,29 @@ namespace SentinelScan.UI.Views
             RefreshTables();
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
-            _customHashHeader.ForeColor = palette.TextPrimary;
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _customHeader.Foreground = p.TextPrimaryBrush;
 
-            _sha256Input.BackColor = palette.SurfaceAlt;
-            _sha256Input.ForeColor = palette.TextPrimary;
-            _hashLabelInput.BackColor = palette.SurfaceAlt;
-            _hashLabelInput.ForeColor = palette.TextPrimary;
+            _sha256Box.Background = p.SurfaceAltBrush;
+            _sha256Box.BorderBrush = p.BorderBrush;
+            _sha256Box.Foreground = p.TextPrimaryBrush;
 
-            StyledGridHelper.ApplyTheme(_rulesGrid, palette);
-            StyledGridHelper.ApplyTheme(_hashesGrid, palette);
-            Invalidate(true);
+            _labelBox.Background = p.SurfaceAltBrush;
+            _labelBox.BorderBrush = p.BorderBrush;
+            _labelBox.Foreground = p.TextPrimaryBrush;
+
+            _toggleRuleBtn.RefreshColors();
+            _hashCalcBtn.RefreshColors();
+            _importBtn.RefreshColors();
+            _exportBtn.RefreshColors();
+            _addHashBtn.RefreshColors();
+            _removeHashBtn.RefreshColors();
+
+            _rulesTable.ApplyTheme(p);
+            _hashesTable.ApplyTheme(p);
         }
     }
 }

@@ -113,10 +113,10 @@ namespace SentinelScan.Services
                 new DetectionRule
                 {
                     Id = "HEUR.DisguisedPE",
-                    Name = "Disguised Windows PE Binary",
+                    Name = "Disguised Executable Binary (PE / Mach-O)",
                     Category = "Header Inspection",
                     Severity = ThreatSeverity.High,
-                    Description = "Detects valid Windows MZ/PE executables renamed with non-executable document or image extensions.",
+                    Description = "Detects valid Windows MZ/PE or macOS Mach-O binaries renamed with document or image extensions.",
                     Enabled = true
                 },
                 new DetectionRule

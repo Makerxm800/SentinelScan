@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.IO;
-using System.Windows.Forms;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -14,15 +17,15 @@ namespace SentinelScan.UI.Views
     {
         private readonly StartupInspectorService _startupService;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
 
-        private readonly ModernButton _refreshBtn;
-        private readonly ModernButton _toggleBtn;
-        private readonly ModernButton _scanTargetBtn;
-        private readonly ModernButton _backupBtn;
+        private readonly ActionButton _refreshBtn;
+        private readonly ActionButton _toggleBtn;
+        private readonly ActionButton _scanTargetBtn;
+        private readonly ActionButton _backupBtn;
 
-        private readonly DataGridView _grid;
+        private readonly ModernTableWidget _table;
 
         public event EventHandler<string>? ScanTargetRequested;
         public event EventHandler<string>? StatusMessageChanged;
@@ -31,128 +34,101 @@ namespace SentinelScan.UI.Views
         {
             _startupService = startupService;
 
-            _titleLabel = new Label
+            var rootGrid = new Grid
+            {
+                Margin = new Thickness(30, 22, 30, 22),
+                RowDefinitions = new RowDefinitions("Auto,Auto,*")
+            };
+
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            _titleBlock = new TextBlock
             {
                 Text = "Startup Inspector",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
-                Text = "Audit registry Run keys and Startup folders. Automatically creates JSON backups before toggling user startup entries.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = OperatingSystem.IsMacOS()
+                    ? "Audit macOS LaunchAgents & LaunchDaemons. Automatically saves JSON backups before toggling user LaunchAgents."
+                    : "Audit Windows Registry Run keys & Startup folders. Automatically saves JSON backups before toggling HKCU entries.",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+            Grid.SetRow(headerStack, 0);
 
-            _refreshBtn = new ModernButton
-            {
-                Text = "Refresh",
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(28, 96),
-                Size = new Size(116, 38)
-            };
-            _refreshBtn.Click += (_, _) => LoadEntries();
+            var toolbar = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+            _refreshBtn = new ActionButton("Refresh", null, ActionButtonStyle.PrimaryBlue, 114, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _refreshBtn.Clicked += (_, _) => LoadEntries();
 
-            _toggleBtn = new ModernButton
-            {
-                Text = "Enable / Disable (HKCU)",
-                Icon = UiIcon.Startup,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(154, 96),
-                Size = new Size(196, 38)
-            };
-            _toggleBtn.Click += (_, _) => ToggleSelectedEntry();
+            _toggleBtn = new ActionButton("Enable / Disable", SvgIcons.Startup, ActionButtonStyle.Surface, 168, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _toggleBtn.Clicked += async (_, _) => await ToggleSelectedAsync();
 
-            _scanTargetBtn = new ModernButton
-            {
-                Text = "Scan Target",
-                Icon = UiIcon.Scan,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(360, 96),
-                Size = new Size(140, 38)
-            };
-            _scanTargetBtn.Click += (_, _) => ScanSelectedTarget();
+            _scanTargetBtn = new ActionButton("Scan Target", SvgIcons.Scan, ActionButtonStyle.Surface, 142, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _scanTargetBtn.Clicked += async (_, _) => await ScanSelectedTargetAsync();
 
-            _backupBtn = new ModernButton
-            {
-                Text = "Backup JSON",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(510, 96),
-                Size = new Size(140, 38)
-            };
-            _backupBtn.Click += (_, _) => BackupStartupEntries();
+            _backupBtn = new ActionButton("Backup JSON", null, ActionButtonStyle.Surface, 140, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _backupBtn.Clicked += async (_, _) => await BackupEntriesAsync();
 
-            _grid = StyledGridHelper.CreateThemedGrid();
-            _grid.Location = new Point(28, 150);
-            _grid.Size = new Size(920, 470);
-            _grid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            toolbar.Children.Add(_refreshBtn);
+            toolbar.Children.Add(_toggleBtn);
+            toolbar.Children.Add(_scanTargetBtn);
+            toolbar.Children.Add(_backupBtn);
+            Grid.SetRow(toolbar, 1);
 
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "State", FillWeight = 10 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Risk", FillWeight = 10 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Entry Name", FillWeight = 18 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Source", FillWeight = 19 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Command / Target", FillWeight = 43 });
+            _table = new ModernTableWidget(
+                new TableColumnSpec("Risk", new GridLength(96)),
+                new TableColumnSpec("State", new GridLength(96)),
+                new TableColumnSpec("Entry Name", new GridLength(1.3, GridUnitType.Star)),
+                new TableColumnSpec("Source", new GridLength(1.3, GridUnitType.Star)),
+                new TableColumnSpec("Command / Target", new GridLength(2.4, GridUnitType.Star)));
+            Grid.SetRow(_table, 2);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_refreshBtn);
-            Controls.Add(_toggleBtn);
-            Controls.Add(_scanTargetBtn);
-            Controls.Add(_backupBtn);
-            Controls.Add(_grid);
+            rootGrid.Children.Add(headerStack);
+            rootGrid.Children.Add(toolbar);
+            rootGrid.Children.Add(_table);
 
+            Content = rootGrid;
             ApplyTheme(ThemeManager.Current);
         }
 
         public void LoadEntries()
         {
+            ThemePalette p = ThemeManager.Current;
             List<StartupEntry> entries = _startupService.GetStartupEntries();
-            _grid.Rows.Clear();
+            _table.ClearRows();
 
             foreach (StartupEntry e in entries)
             {
-                int idx = _grid.Rows.Add(
-                    e.IsEnabled ? "Enabled" : "Disabled",
-                    e.RiskScore,
-                    e.Name,
-                    e.Source,
-                    e.Command);
-
-                DataGridViewRow row = _grid.Rows[idx];
-                row.Tag = e;
-                row.Cells[0].Style.ForeColor = e.IsEnabled
-                    ? ThemeManager.Current.Success
-                    : ThemeManager.Current.TextMuted;
-
-                row.Cells[1].Style.ForeColor = e.RiskScore switch
+                Color badge = e.RiskScore switch
                 {
-                    "High" => ThemeManager.Current.Danger,
-                    "Medium" => ThemeManager.Current.Warning,
-                    _ => ThemeManager.Current.TextSecondary
+                    "High" => p.Danger,
+                    "Medium" => p.Warning,
+                    _ => p.Success
                 };
+
+                _table.AddRow(
+                    e,
+                    new[]
+                    {
+                        e.RiskScore.ToUpperInvariant(),
+                        e.IsEnabled ? "Enabled" : "Disabled",
+                        e.Name,
+                        e.Source,
+                        e.Command
+                    },
+                    badge);
             }
 
             StatusMessageChanged?.Invoke(this, $"Inspected {entries.Count} startup entries.");
         }
 
-        private StartupEntry? GetSelected()
+        private async Task ToggleSelectedAsync()
         {
-            if (_grid.SelectedRows.Count == 0)
+            if (_table.SelectedTag is not StartupEntry entry)
             {
-                return null;
-            }
-            return _grid.SelectedRows[0].Tag as StartupEntry;
-        }
-
-        private void ToggleSelectedEntry()
-        {
-            StartupEntry? entry = GetSelected();
-            if (entry == null)
-            {
-                MessageBox.Show(this, "Select a startup entry first.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Select a startup entry first.");
                 return;
             }
 
@@ -163,33 +139,34 @@ namespace SentinelScan.UI.Views
             }
             else
             {
-                MessageBox.Show(this, err ?? "Could not modify startup entry.", "Startup Inspector", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Startup Inspector", err ?? "Unable to toggle startup item.");
             }
         }
 
-        private void ScanSelectedTarget()
+        private async Task ScanSelectedTargetAsync()
         {
-            StartupEntry? entry = GetSelected();
-            if (entry == null || string.IsNullOrWhiteSpace(entry.ResolvedPath) || !File.Exists(entry.ResolvedPath))
+            if (_table.SelectedTag is not StartupEntry entry ||
+                string.IsNullOrWhiteSpace(entry.ResolvedPath) ||
+                !File.Exists(entry.ResolvedPath))
             {
-                MessageBox.Show(this, "Resolved startup file was not found on disk.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Resolved startup binary was not found on disk.");
                 return;
             }
 
             ScanTargetRequested?.Invoke(this, entry.ResolvedPath);
         }
 
-        private void BackupStartupEntries()
+        private async Task BackupEntriesAsync()
         {
             try
             {
                 string path = _startupService.BackupStartupEntriesToFile();
                 StatusMessageChanged?.Invoke(this, $"Saved startup backup: {Path.GetFileName(path)}");
-                MessageBox.Show(this, $"Startup entries backed up to:\n{path}", "Backup Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Backup Saved", $"Startup entries backed up to:\n{path}");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Backup failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Backup Error", ex.Message);
             }
         }
 
@@ -198,13 +175,15 @@ namespace SentinelScan.UI.Views
             LoadEntries();
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
-            StyledGridHelper.ApplyTheme(_grid, palette);
-            Invalidate(true);
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _refreshBtn.RefreshColors();
+            _toggleBtn.RefreshColors();
+            _scanTargetBtn.RefreshColors();
+            _backupBtn.RefreshColors();
+            _table.ApplyTheme(p);
         }
     }
 }

@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
-using System.Windows.Forms;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -21,26 +23,26 @@ namespace SentinelScan.UI.Views
         private readonly QuarantineService _quarantine;
         private readonly DefinitionsService _definitions;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
 
-        private readonly ModernButton _quickBtn;
-        private readonly ModernButton _deepBtn;
-        private readonly ModernButton _folderBtn;
-        private readonly ModernButton _fileBtn;
-        private readonly ModernButton _stopBtn;
+        private readonly ActionButton _quickBtn;
+        private readonly ActionButton _deepBtn;
+        private readonly ActionButton _folderBtn;
+        private readonly ActionButton _fileBtn;
+        private readonly ActionButton _stopBtn;
 
-        private readonly Panel _statusCard;
-        private readonly Label _scanStateLabel;
-        private readonly Label _currentFileLabel;
+        private readonly Border _progressCard;
+        private readonly TextBlock _scanStateText;
+        private readonly TextBlock _currentFileText;
         private readonly ProgressBar _progressBar;
 
-        private readonly DataGridView _findingsGrid;
+        private readonly ModernTableWidget _findingsTable;
 
-        private readonly ModernButton _quarantineBtn;
-        private readonly ModernButton _allowlistBtn;
-        private readonly ModernButton _openFolderBtn;
-        private readonly ModernButton _exportBtn;
+        private readonly ActionButton _quarantineBtn;
+        private readonly ActionButton _trustBtn;
+        private readonly ActionButton _revealBtn;
+        private readonly ActionButton _exportBtn;
 
         private readonly List<ScanFinding> _currentFindings = new List<ScanFinding>();
         private CancellationTokenSource? _cts;
@@ -60,177 +62,121 @@ namespace SentinelScan.UI.Views
             _quarantine = quarantine;
             _definitions = definitions;
 
-            _titleLabel = new Label
+            var rootGrid = new Grid
+            {
+                Margin = new Thickness(30, 22, 30, 22),
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto")
+            };
+
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            _titleBlock = new TextBlock
             {
                 Text = "Heuristic Scanner",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
-                Text = "Inspect files offline using PE header verification, Shannon byte entropy, filename spoofing checks, and SHA-256 signatures.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = "Inspect files offline using PE & Mach-O header verification, Shannon byte entropy, filename spoofing checks, and SHA-256 hashes.",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+            Grid.SetRow(headerStack, 0);
 
-            _quickBtn = new ModernButton
-            {
-                Text = "Quick Scan",
-                Icon = UiIcon.Lightning,
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(28, 96),
-                Size = new Size(146, 38)
-            };
-            _quickBtn.Click += (_, _) => StartModeScan(ScanModeType.Quick);
+            var toolbar = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+            _quickBtn = new ActionButton("Quick Scan", SvgIcons.Startup, ActionButtonStyle.PrimaryBlue, 148, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _quickBtn.Clicked += (_, _) => StartModeScan(ScanModeType.Quick);
 
-            _deepBtn = new ModernButton
-            {
-                Text = "Deep Scan",
-                Icon = UiIcon.Microscope,
-                Variant = ButtonVariant.SecondaryPurple,
-                Location = new Point(184, 96),
-                Size = new Size(146, 38)
-            };
-            _deepBtn.Click += (_, _) => StartModeScan(ScanModeType.Deep);
+            _deepBtn = new ActionButton("Deep Scan", SvgIcons.Microscope, ActionButtonStyle.SecondaryPurple, 148, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _deepBtn.Clicked += (_, _) => StartModeScan(ScanModeType.Deep);
 
-            _folderBtn = new ModernButton
-            {
-                Text = "Scan Folder...",
-                Icon = UiIcon.Folder,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(340, 96),
-                Size = new Size(146, 38)
-            };
-            _folderBtn.Click += (_, _) => PromptScanFolder();
+            _folderBtn = new ActionButton("Scan Folder...", SvgIcons.Folder, ActionButtonStyle.Surface, 152, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _folderBtn.Clicked += async (_, _) => await PromptFolderScanAsync();
 
-            _fileBtn = new ModernButton
-            {
-                Text = "Scan File...",
-                Icon = UiIcon.Scan,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(496, 96),
-                Size = new Size(134, 38)
-            };
-            _fileBtn.Click += (_, _) => PromptScanSingleFile();
+            _fileBtn = new ActionButton("Scan File...", SvgIcons.Scan, ActionButtonStyle.Surface, 138, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _fileBtn.Clicked += async (_, _) => await PromptFileScanAsync();
 
-            _stopBtn = new ModernButton
-            {
-                Text = "Stop Scan",
-                Variant = ButtonVariant.Danger,
-                Location = new Point(640, 96),
-                Size = new Size(120, 38),
-                Enabled = false
-            };
-            _stopBtn.Click += (_, _) => _cts?.Cancel();
+            _stopBtn = new ActionButton("Stop Scan", null, ActionButtonStyle.Danger, 122, 38) { Margin = new Thickness(0, 0, 10, 8), IsActionEnabled = false };
+            _stopBtn.Clicked += (_, _) => _cts?.Cancel();
 
-            _statusCard = new Panel
-            {
-                Location = new Point(28, 148),
-                Size = new Size(940, 88),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Padding = new Padding(16, 12, 16, 12)
-            };
+            toolbar.Children.Add(_quickBtn);
+            toolbar.Children.Add(_deepBtn);
+            toolbar.Children.Add(_folderBtn);
+            toolbar.Children.Add(_fileBtn);
+            toolbar.Children.Add(_stopBtn);
+            Grid.SetRow(toolbar, 1);
 
-            _scanStateLabel = new Label
+            var progressStack = new StackPanel { Spacing = 7 };
+            _scanStateText = new TextBlock
             {
                 Text = "Idle — Choose a scan mode above to begin inspection.",
-                Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(16, 12)
+                FontSize = 13.5,
+                FontWeight = FontWeight.SemiBold
             };
-
-            _currentFileLabel = new Label
+            _currentFileText = new TextBlock
             {
                 Text = "No active target.",
-                Font = new Font("Segoe UI", 8.75f, FontStyle.Regular),
-                AutoEllipsis = true,
-                Location = new Point(16, 36),
-                Size = new Size(900, 18),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
-
             _progressBar = new ProgressBar
             {
-                Location = new Point(16, 60),
-                Size = new Size(908, 14),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Style = ProgressBarStyle.Blocks
+                Height = 8,
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                CornerRadius = new CornerRadius(4)
             };
+            progressStack.Children.Add(_scanStateText);
+            progressStack.Children.Add(_currentFileText);
+            progressStack.Children.Add(_progressBar);
 
-            _statusCard.Controls.Add(_scanStateLabel);
-            _statusCard.Controls.Add(_currentFileLabel);
-            _statusCard.Controls.Add(_progressBar);
-
-            _findingsGrid = StyledGridHelper.CreateThemedGrid();
-            _findingsGrid.Location = new Point(28, 250);
-            _findingsGrid.Size = new Size(940, 340);
-            _findingsGrid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-
-            _findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Severity", FillWeight = 11 });
-            _findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Detection Rule", FillWeight = 22 });
-            _findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "File Path", FillWeight = 38 });
-            _findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Entropy", FillWeight = 9 });
-            _findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Reason", FillWeight = 28 });
-
-            _quarantineBtn = new ModernButton
+            _progressCard = new Border
             {
-                Text = "Quarantine Selected",
-                Icon = UiIcon.Quarantine,
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(28, 604),
-                Size = new Size(182, 38),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(18, 14),
+                Margin = new Thickness(0, 0, 0, 14),
+                Child = progressStack
             };
-            _quarantineBtn.Click += (_, _) => QuarantineSelectedFinding();
+            Grid.SetRow(_progressCard, 2);
 
-            _allowlistBtn = new ModernButton
-            {
-                Text = "Trust SHA-256",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(220, 604),
-                Size = new Size(140, 38),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
-            };
-            _allowlistBtn.Click += (_, _) => TrustSelectedFinding();
+            _findingsTable = new ModernTableWidget(
+                new TableColumnSpec("Severity", new GridLength(110)),
+                new TableColumnSpec("Detection Rule", new GridLength(1.4, GridUnitType.Star)),
+                new TableColumnSpec("File Path", new GridLength(2.4, GridUnitType.Star)),
+                new TableColumnSpec("Entropy", new GridLength(82)),
+                new TableColumnSpec("Reason", new GridLength(1.8, GridUnitType.Star)));
+            _findingsTable.Margin = new Thickness(0, 0, 0, 14);
+            Grid.SetRow(_findingsTable, 3);
 
-            _openFolderBtn = new ModernButton
-            {
-                Text = "Reveal in Explorer",
-                Icon = UiIcon.Folder,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(370, 604),
-                Size = new Size(156, 38),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
-            };
-            _openFolderBtn.Click += (_, _) => RevealSelectedFinding();
+            var bottomActions = new WrapPanel { Orientation = Orientation.Horizontal };
+            _quarantineBtn = new ActionButton("Quarantine Selected", SvgIcons.Quarantine, ActionButtonStyle.PrimaryBlue, 188, 38) { Margin = new Thickness(0, 0, 10, 6) };
+            _quarantineBtn.Clicked += async (_, _) => await QuarantineSelectedAsync();
 
-            _exportBtn = new ModernButton
-            {
-                Text = "Export Report",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(536, 604),
-                Size = new Size(140, 38),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
-            };
-            _exportBtn.Click += (_, _) => ExportReport();
+            _trustBtn = new ActionButton("Trust SHA-256", null, ActionButtonStyle.Surface, 142, 38) { Margin = new Thickness(0, 0, 10, 6) };
+            _trustBtn.Clicked += async (_, _) => await TrustSelectedAsync();
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_quickBtn);
-            Controls.Add(_deepBtn);
-            Controls.Add(_folderBtn);
-            Controls.Add(_fileBtn);
-            Controls.Add(_stopBtn);
-            Controls.Add(_statusCard);
-            Controls.Add(_findingsGrid);
-            Controls.Add(_quarantineBtn);
-            Controls.Add(_allowlistBtn);
-            Controls.Add(_openFolderBtn);
-            Controls.Add(_exportBtn);
+            _revealBtn = new ActionButton("Reveal File", SvgIcons.Folder, ActionButtonStyle.Surface, 138, 38) { Margin = new Thickness(0, 0, 10, 6) };
+            _revealBtn.Clicked += (_, _) => RevealSelected();
 
+            _exportBtn = new ActionButton("Export Report", null, ActionButtonStyle.Surface, 142, 38) { Margin = new Thickness(0, 0, 10, 6) };
+            _exportBtn.Clicked += async (_, _) => await ExportReportAsync();
+
+            bottomActions.Children.Add(_quarantineBtn);
+            bottomActions.Children.Add(_trustBtn);
+            bottomActions.Children.Add(_revealBtn);
+            bottomActions.Children.Add(_exportBtn);
+            Grid.SetRow(bottomActions, 4);
+
+            rootGrid.Children.Add(headerStack);
+            rootGrid.Children.Add(toolbar);
+            rootGrid.Children.Add(_progressCard);
+            rootGrid.Children.Add(_findingsTable);
+            rootGrid.Children.Add(bottomActions);
+
+            Content = rootGrid;
             ApplyTheme(ThemeManager.Current);
         }
 
@@ -259,59 +205,70 @@ namespace SentinelScan.UI.Views
             ExecuteScan(mode, new[] { targetPath });
         }
 
-        private void PromptScanFolder()
+        private async System.Threading.Tasks.Task PromptFolderScanAsync()
         {
-            using var dlg = new FolderBrowserDialog
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
+
+            IReadOnlyList<IStorageFolder> folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                Description = "Choose a folder or drive to scan",
-                UseDescriptionForTitle = true
-            };
-            if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                Title = "Select folder or drive to scan",
+                AllowMultiple = false
+            });
+
+            if (folders.Count > 0)
             {
-                StartCustomScan(dlg.SelectedPath);
+                string? path = folders[0].TryGetLocalPath();
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    StartCustomScan(path);
+                }
             }
         }
 
-        private void PromptScanSingleFile()
+        private async System.Threading.Tasks.Task PromptFileScanAsync()
         {
-            using var dlg = new OpenFileDialog
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
+
+            IReadOnlyList<IStorageFile> files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Select a file to inspect heuristically",
-                Filter = "All Files (*.*)|*.*"
-            };
-            if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.FileName))
+                Title = "Select file to inspect heuristically",
+                AllowMultiple = false
+            });
+
+            if (files.Count > 0)
             {
-                StartCustomScan(dlg.FileName);
+                string? path = files[0].TryGetLocalPath();
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    StartCustomScan(path);
+                }
             }
         }
 
         private async void ExecuteScan(ScanModeType mode, IEnumerable<string> targets)
         {
-            if (_isScanning)
-            {
-                return;
-            }
+            if (_isScanning) return;
 
             _isScanning = true;
             _cts = new CancellationTokenSource();
             _currentFindings.Clear();
-            _findingsGrid.Rows.Clear();
+            _findingsTable.ClearRows();
 
-            SetControlsScanningState(true);
-            _progressBar.Style = ProgressBarStyle.Marquee;
-            _progressBar.MarqueeAnimationSpeed = 25;
-
+            SetScanningButtons(true);
+            _progressBar.IsIndeterminate = true;
             StatusMessageChanged?.Invoke(this, $"Scanning ({mode})...");
 
             var progress = new Progress<ScanProgress>(p =>
             {
-                _scanStateLabel.Text = $"Scanning...  {p.FilesScanned:N0} files inspected  ·  {p.FindingsCount} finding(s)  ·  {p.ElapsedSeconds:F1}s";
-                _currentFileLabel.Text = p.CurrentFile;
+                _scanStateText.Text = $"Scanning...  {p.FilesScanned:N0} files inspected  ·  {p.FindingsCount} finding(s)  ·  {p.ElapsedSeconds:F1}s";
+                _currentFileText.Text = p.CurrentFile;
 
                 if (p.LatestFinding != null)
                 {
                     _currentFindings.Add(p.LatestFinding);
-                    AddFindingRow(p.LatestFinding);
+                    AddFindingToTable(p.LatestFinding);
                 }
 
                 LiveStatsUpdated?.Invoke(this, (p.FilesScanned, p.FindingsCount, p.CriticalCount));
@@ -322,180 +279,165 @@ namespace SentinelScan.UI.Views
             {
                 ScanSummary summary = await _scanner.RunScanAsync(mode, targets, progress, _cts.Token);
 
-                // Ensure any findings not yet rendered are displayed
-                if (_findingsGrid.Rows.Count < summary.Findings.Count)
+                if (_currentFindings.Count < summary.Findings.Count)
                 {
                     _currentFindings.Clear();
-                    _findingsGrid.Rows.Clear();
+                    _findingsTable.ClearRows();
                     foreach (ScanFinding f in summary.Findings)
                     {
                         _currentFindings.Add(f);
-                        AddFindingRow(f);
+                        AddFindingToTable(f);
                     }
                 }
 
-                string statePrefix = summary.WasCancelled ? "Scan stopped" : "Scan complete";
-                _scanStateLabel.Text = $"{statePrefix} — {summary.FilesScanned:N0} files scanned in {summary.Duration.TotalSeconds:F1}s · {summary.Findings.Count} finding(s) ({summary.CriticalCount} critical).";
-                _currentFileLabel.Text = summary.Findings.Count == 0
+                string label = summary.WasCancelled ? "Scan stopped" : "Scan complete";
+                _scanStateText.Text = $"{label} — {summary.FilesScanned:N0} files scanned in {summary.Duration.TotalSeconds:F1}s · {summary.Findings.Count} finding(s) ({summary.CriticalCount} critical).";
+                _currentFileText.Text = summary.Findings.Count == 0
                     ? "Clean — no heuristic anomalies or blocklisted hashes detected."
-                    : "Review flagged items below to quarantine or verify.";
+                    : "Select a flagged finding below to quarantine or verify.";
 
                 LiveStatsUpdated?.Invoke(this, (summary.FilesScanned, summary.Findings.Count, summary.CriticalCount));
-                StatusMessageChanged?.Invoke(this, $"{statePrefix}: {summary.FilesScanned:N0} files, {summary.Findings.Count} finding(s).");
+                StatusMessageChanged?.Invoke(this, $"{label}: {summary.FilesScanned:N0} files, {summary.Findings.Count} finding(s).");
             }
             catch (OperationCanceledException)
             {
-                _scanStateLabel.Text = "Scan cancelled by user.";
+                _scanStateText.Text = "Scan cancelled by user.";
                 StatusMessageChanged?.Invoke(this, "Scan cancelled.");
             }
             catch (Exception ex)
             {
-                _scanStateLabel.Text = $"Scan encountered an error: {ex.Message}";
+                _scanStateText.Text = $"Scan error: {ex.Message}";
                 StatusMessageChanged?.Invoke(this, "Ready.");
             }
             finally
             {
-                _progressBar.Style = ProgressBarStyle.Blocks;
+                _progressBar.IsIndeterminate = false;
                 _progressBar.Value = 100;
-                SetControlsScanningState(false);
+                SetScanningButtons(false);
                 _cts?.Dispose();
                 _cts = null;
                 _isScanning = false;
             }
         }
 
-        private void SetControlsScanningState(bool scanning)
+        private void SetScanningButtons(bool scanning)
         {
-            _quickBtn.Enabled = !scanning;
-            _deepBtn.Enabled = !scanning;
-            _folderBtn.Enabled = !scanning;
-            _fileBtn.Enabled = !scanning;
-            _stopBtn.Enabled = scanning;
+            _quickBtn.IsActionEnabled = !scanning;
+            _deepBtn.IsActionEnabled = !scanning;
+            _folderBtn.IsActionEnabled = !scanning;
+            _fileBtn.IsActionEnabled = !scanning;
+            _stopBtn.IsActionEnabled = scanning;
         }
 
-        private void AddFindingRow(ScanFinding f)
+        private void AddFindingToTable(ScanFinding f)
         {
-            int idx = _findingsGrid.Rows.Add(
-                f.Severity.ToString().ToUpperInvariant(),
-                f.RuleName,
-                f.FilePath,
-                f.Entropy > 0 ? f.Entropy.ToString("F2") : "—",
-                f.Reason);
-
-            DataGridViewRow row = _findingsGrid.Rows[idx];
-            row.Tag = f;
-            Color sevColor = f.Severity switch
+            ThemePalette p = ThemeManager.Current;
+            Color badgeColor = f.Severity switch
             {
-                ThreatSeverity.Critical => ThemeManager.Current.Danger,
-                ThreatSeverity.High => Color.FromArgb(255, 112, 82),
-                ThreatSeverity.Medium => ThemeManager.Current.Warning,
-                _ => ThemeManager.Current.TextSecondary
+                ThreatSeverity.Critical => p.Danger,
+                ThreatSeverity.High => Color.FromRgb(255, 114, 76),
+                ThreatSeverity.Medium => p.Warning,
+                _ => p.Accent
             };
-            row.Cells[0].Style.ForeColor = sevColor;
-            row.Cells[0].Style.Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold);
-        }
 
-        private ScanFinding? GetSelectedFinding()
-        {
-            if (_findingsGrid.SelectedRows.Count == 0)
-            {
-                return null;
-            }
-            return _findingsGrid.SelectedRows[0].Tag as ScanFinding;
-        }
-
-        private void QuarantineSelectedFinding()
-        {
-            ScanFinding? finding = GetSelectedFinding();
-            if (finding == null)
-            {
-                MessageBox.Show(this, "Select a finding in the table first.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            if (finding.Quarantined)
-            {
-                MessageBox.Show(this, "This file has already been moved to Quarantine.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            _quarantine.QuarantineFile(finding.FilePath, finding.RuleName, finding.Severity, out string? error);
-            if (!string.IsNullOrEmpty(error))
-            {
-                MessageBox.Show(this, $"Unable to quarantine file:\n{error}", "Quarantine Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            finding.Quarantined = true;
-            _findingsGrid.SelectedRows[0].Cells[1].Value = finding.RuleName + " [Quarantined]";
-            StatusMessageChanged?.Invoke(this, $"Quarantined '{finding.FileName}'.");
-        }
-
-        private void TrustSelectedFinding()
-        {
-            ScanFinding? finding = GetSelectedFinding();
-            if (finding == null || string.IsNullOrEmpty(finding.Sha256))
-            {
-                MessageBox.Show(this, "Select a finding with a computed SHA-256 hash.", "SentinelScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            if (_definitions.AddAllowlistHash(finding.Sha256))
-            {
-                _findingsGrid.Rows.Remove(_findingsGrid.SelectedRows[0]);
-                _currentFindings.Remove(finding);
-                StatusMessageChanged?.Invoke(this, $"Added SHA-256 {finding.Sha256.Substring(0, 12)}... to local allowlist.");
-            }
-        }
-
-        private void RevealSelectedFinding()
-        {
-            ScanFinding? finding = GetSelectedFinding();
-            if (finding == null)
-            {
-                return;
-            }
-
-            string? dir = Path.GetDirectoryName(finding.FilePath);
-            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-            {
-                try
+            _findingsTable.AddRow(
+                f,
+                new[]
                 {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "explorer.exe",
-                        Arguments = File.Exists(finding.FilePath) ? $"/select,\"{finding.FilePath}\"" : $"\"{dir}\"",
-                        UseShellExecute = true
-                    });
-                }
-                catch
-                {
-                    // Ignore explorer launch failure
-                }
+                    f.Severity.ToString().ToUpperInvariant(),
+                    f.Quarantined ? f.RuleName + " [Quarantined]" : f.RuleName,
+                    f.FilePath,
+                    f.Entropy > 0 ? f.Entropy.ToString("F2") : "—",
+                    f.Reason
+                },
+                badgeColor);
+        }
+
+        private void RebuildFindingsTable()
+        {
+            _findingsTable.ClearRows();
+            foreach (ScanFinding f in _currentFindings)
+            {
+                AddFindingToTable(f);
             }
         }
 
-        private void ExportReport()
+        private async System.Threading.Tasks.Task QuarantineSelectedAsync()
         {
-            using var sfd = new SaveFileDialog
+            if (_findingsTable.SelectedTag is not ScanFinding f)
+            {
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Select a finding in the table first.");
+                return;
+            }
+
+            if (f.Quarantined)
+            {
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "This file is already isolated in Quarantine.");
+                return;
+            }
+
+            _quarantine.QuarantineFile(f.FilePath, f.RuleName, f.Severity, out string? err);
+            if (!string.IsNullOrEmpty(err))
+            {
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Quarantine Failed", err);
+                return;
+            }
+
+            f.Quarantined = true;
+            RebuildFindingsTable();
+            StatusMessageChanged?.Invoke(this, $"Quarantined '{f.FileName}'.");
+        }
+
+        private async System.Threading.Tasks.Task TrustSelectedAsync()
+        {
+            if (_findingsTable.SelectedTag is not ScanFinding f || string.IsNullOrEmpty(f.Sha256))
+            {
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "SentinelScan", "Select a finding with a computed SHA-256 hash.");
+                return;
+            }
+
+            if (_definitions.AddAllowlistHash(f.Sha256))
+            {
+                _currentFindings.Remove(f);
+                RebuildFindingsTable();
+                StatusMessageChanged?.Invoke(this, $"Added SHA-256 {f.Sha256.Substring(0, 12)}... to local allowlist.");
+            }
+        }
+
+        private void RevealSelected()
+        {
+            if (_findingsTable.SelectedTag is ScanFinding f)
+            {
+                PlatformShellHelper.RevealFile(f.FilePath);
+            }
+        }
+
+        private async System.Threading.Tasks.Task ExportReportAsync()
+        {
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
+
+            IStorageFile? saveFile = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Export Scan Report",
-                InitialDirectory = _store.ReportsDirectory,
-                Filter = "JSON Report (*.json)|*.json|Text Summary (*.txt)|*.txt",
-                FileName = $"SentinelScan_Report_{DateTime.Now:yyyyMMdd_HHmmss}.json"
-            };
+                SuggestedFileName = $"SentinelScan_Report_{DateTime.Now:yyyyMMdd_HHmmss}.json",
+                DefaultExtension = "json",
+                FileTypeChoices = new[]
+                {
+                    new FilePickerFileType("JSON Report") { Patterns = new[] { "*.json" } },
+                    new FilePickerFileType("Text Report") { Patterns = new[] { "*.txt" } }
+                }
+            });
 
-            if (sfd.ShowDialog(this) != DialogResult.OK)
-            {
-                return;
-            }
+            string? outPath = saveFile?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(outPath)) return;
 
             try
             {
-                if (sfd.FileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                if (outPath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
                 {
                     var sb = new StringBuilder();
-                    sb.AppendLine("SentinelScan v6.1.0 — Heuristic Scan Report");
+                    sb.AppendLine($"SentinelScan v{UpdateCheckerService.CurrentVersionString} — Heuristic Scan Report");
                     sb.AppendLine($"Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
                     sb.AppendLine($"Total Findings: {_currentFindings.Count}");
                     sb.AppendLine(new string('-', 72));
@@ -507,34 +449,45 @@ namespace SentinelScan.UI.Views
                         sb.AppendLine($"  Reason:  {f.Reason}");
                         sb.AppendLine();
                     }
-                    File.WriteAllText(sfd.FileName, sb.ToString());
+                    await File.WriteAllTextAsync(outPath, sb.ToString());
                 }
                 else
                 {
                     string json = JsonSerializer.Serialize(_currentFindings, new JsonSerializerOptions { WriteIndented = true });
-                    File.WriteAllText(sfd.FileName, json);
+                    await File.WriteAllTextAsync(outPath, json);
                 }
 
-                StatusMessageChanged?.Invoke(this, $"Exported report to {Path.GetFileName(sfd.FileName)}.");
+                StatusMessageChanged?.Invoke(this, $"Exported report to {Path.GetFileName(outPath)}.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Failed to export report: {ex.Message}", "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                await ModalDialog.ShowInfoAsync(OwnerWindow, "Export Error", ex.Message);
             }
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
 
-            _statusCard.BackColor = palette.Surface;
-            _scanStateLabel.ForeColor = palette.TextPrimary;
-            _currentFileLabel.ForeColor = palette.TextMuted;
+            _progressCard.Background = p.SurfaceBrush;
+            _progressCard.BorderBrush = p.BorderBrush;
+            _scanStateText.Foreground = p.TextPrimaryBrush;
+            _currentFileText.Foreground = p.TextMutedBrush;
+            _progressBar.Foreground = p.AccentBrush;
 
-            StyledGridHelper.ApplyTheme(_findingsGrid, palette);
-            Invalidate(true);
+            _quickBtn.RefreshColors();
+            _deepBtn.RefreshColors();
+            _folderBtn.RefreshColors();
+            _fileBtn.RefreshColors();
+            _stopBtn.RefreshColors();
+
+            _findingsTable.ApplyTheme(p);
+
+            _quarantineBtn.RefreshColors();
+            _trustBtn.RefreshColors();
+            _revealBtn.RefreshColors();
+            _exportBtn.RefreshColors();
         }
     }
 }

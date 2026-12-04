@@ -1,27 +1,172 @@
-name: .NET Windows Forms CI
+name: Build Windows (.exe) & macOS (.app)
 
 on:
   push:
     branches: [ "**" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub release tag to upload binaries to (e.g. v6.2.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
-  build:
-    name: Build SentinelScan (Windows .NET 8)
+  build-windows:
+    name: Windows Standalone .exe (.NET 10)
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8 SDK
+      - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
-      - name: Restore dependencies
-        run: dotnet restore SentinelScan.sln
+      - name: Publish Standalone Windows x64 .exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          dotnet publish src/SentinelScan/SentinelScan.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=embedded `
+            -o publish/win-x64
+          Copy-Item publish/win-x64/SentinelScan.exe release-assets/SentinelScan-win-x64.exe
 
-      - name: Build Release
-        run: dotnet build SentinelScan.sln --configuration Release --no-restore
+      - name: Publish Standalone Windows ARM64 .exe
+        shell: pwsh
+        run: |
+          dotnet publish src/SentinelScan/SentinelScan.csproj `
+            -c Release `
+            -r win-arm64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=embedded `
+            -o publish/win-arm64
+          Copy-Item publish/win-arm64/SentinelScan.exe release-assets/SentinelScan-win-arm64.exe
+
+      - name: Upload Windows .exe Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: release-assets/*.exe
+
+  build-macos:
+    name: macOS Native .app Bundle (.NET 10)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build & Bundle macOS Apple Silicon (arm64) & Intel (x64) .app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+
+          package_mac_app() {
+            local RID="$1"
+            local OUT_ZIP="$2"
+            local PUB_DIR="publish/${RID}"
+            local APP_DIR="bundle/${RID}/SentinelScan.app"
+
+            dotnet publish src/SentinelScan/SentinelScan.csproj \
+              -c Release \
+              -r "${RID}" \
+              --self-contained true \
+              -p:DebugType=embedded \
+              -o "${PUB_DIR}"
+
+            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+            cp -R "${PUB_DIR}/." "${APP_DIR}/Contents/MacOS/"
+            chmod +x "${APP_DIR}/Contents/MacOS/SentinelScan"
+
+            cat > "${APP_DIR}/Contents/Info.plist" << 'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>SentinelScan</string>
+            <key>CFBundleDisplayName</key>
+            <string>SentinelScan</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.sentinelscan.desktop</string>
+            <key>CFBundleVersion</key>
+            <string>6.2.0</string>
+            <key>CFBundleShortVersionString</key>
+            <string>6.2.0</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleExecutable</key>
+            <string>SentinelScan</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
+            codesign --force --deep --sign - "${APP_DIR}"
+            ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "release-assets/${OUT_ZIP}"
+          }
+
+          package_mac_app "osx-arm64" "SentinelScan-macos-arm64.zip"
+          package_mac_app "osx-x64" "SentinelScan-macos-x64.zip"
+
+      - name: Upload macOS .app Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-binaries
+          path: release-assets/*.zip
+
+  attach-to-release:
+    name: Attach Binaries to GitHub Release
+    needs: [ build-windows, build-macos ]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-binaries
+          path: dist-upload
+
+      - name: Download macOS Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-binaries
+          path: dist-upload
+
+      - name: Generate SHA-256 Checksums & Upload to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_FROM_INPUT: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          cd dist-upload
+          sha256sum SentinelScan-* > SHA256SUMS.txt
+          TARGET_TAG="${TAG_FROM_INPUT:-$REF_NAME}"
+          gh release upload "${TARGET_TAG}" SentinelScan-* SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" --clobber

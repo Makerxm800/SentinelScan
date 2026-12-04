@@ -1,6 +1,11 @@
 using System;
-using System.Drawing;
-using System.Windows.Forms;
+using System.Collections.Generic;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -13,18 +18,18 @@ namespace SentinelScan.UI.Views
         private readonly AppDataStore _store;
         private readonly RealtimeMonitorService _monitor;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
-        private readonly Label _statusBadgeLabel;
-        private readonly ModernButton _toggleBtn;
-        private readonly ModernButton _addFolderBtn;
-        private readonly ModernButton _removeFolderBtn;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
+        private readonly ActionButton _toggleBtn;
+        private readonly TextBlock _statusBadge;
 
-        private readonly Label _foldersHeaderLabel;
+        private readonly TextBlock _foldersHeader;
         private readonly ListBox _foldersListBox;
+        private readonly ActionButton _addFolderBtn;
+        private readonly ActionButton _removeFolderBtn;
 
-        private readonly Label _eventsHeaderLabel;
-        private readonly DataGridView _eventsGrid;
+        private readonly TextBlock _eventsHeader;
+        private readonly ModernTableWidget _eventsTable;
 
         public event EventHandler<string>? StatusMessageChanged;
 
@@ -33,117 +38,124 @@ namespace SentinelScan.UI.Views
             _store = store;
             _monitor = monitor;
 
-            _titleLabel = new Label
+            var rootGrid = new Grid
+            {
+                Margin = new Thickness(30, 22, 30, 22),
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,*")
+            };
+
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            _titleBlock = new TextBlock
             {
                 Text = "Real-time Folder Watcher",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
-                Text = "Monitors configured folders (such as Downloads and Desktop) using FileSystemWatcher and inspects new or renamed files automatically.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = "Monitors configured folders (Downloads, Desktop, and custom paths) via native OS file events and scans newly written files.",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+            Grid.SetRow(headerStack, 0);
 
-            _toggleBtn = new ModernButton
+            var topBar = new StackPanel
             {
-                Text = "Enable Watcher",
-                Icon = UiIcon.Realtime,
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(28, 98),
-                Size = new Size(168, 40)
+                Orientation = Orientation.Horizontal,
+                Spacing = 16,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 16)
             };
-            _toggleBtn.Click += (_, _) => ToggleRealtime();
+            _toggleBtn = new ActionButton("Enable Watcher", SvgIcons.Realtime, ActionButtonStyle.PrimaryBlue, 174, 40);
+            _toggleBtn.Clicked += (_, _) => ToggleMonitor();
 
-            _statusBadgeLabel = new Label
+            _statusBadge = new TextBlock
             {
-                Text = "Status: Inactive",
-                Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(212, 108)
+                Text = "Inactive",
+                FontSize = 13.5,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
             };
+            topBar.Children.Add(_toggleBtn);
+            topBar.Children.Add(_statusBadge);
+            Grid.SetRow(topBar, 1);
 
-            _foldersHeaderLabel = new Label
+            _foldersHeader = new TextBlock
             {
                 Text = "Watched directories",
-                Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 154)
+                FontSize = 14,
+                FontWeight = FontWeight.SemiBold,
+                Margin = new Thickness(0, 0, 0, 8)
             };
+            Grid.SetRow(_foldersHeader, 2);
 
+            var foldersGrid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                Margin = new Thickness(0, 0, 0, 18)
+            };
             _foldersListBox = new ListBox
             {
-                Location = new Point(28, 182),
-                Size = new Size(680, 92),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Segoe UI", 9.25f)
+                Height = 96,
+                CornerRadius = new CornerRadius(8)
             };
+            Grid.SetColumn(_foldersListBox, 0);
 
-            _addFolderBtn = new ModernButton
+            var folderButtons = new StackPanel
             {
-                Text = "Add Folder...",
-                Icon = UiIcon.Folder,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(722, 182),
-                Size = new Size(146, 38),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Spacing = 10,
+                Margin = new Thickness(12, 0, 0, 0)
             };
-            _addFolderBtn.Click += (_, _) => AddWatchedFolder();
+            _addFolderBtn = new ActionButton("Add Folder...", SvgIcons.Folder, ActionButtonStyle.Surface, 152, 38);
+            _addFolderBtn.Clicked += async (_, _) => await AddWatchedFolderAsync();
 
-            _removeFolderBtn = new ModernButton
-            {
-                Text = "Remove Selected",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(722, 230),
-                Size = new Size(146, 38),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
-            };
-            _removeFolderBtn.Click += (_, _) => RemoveSelectedFolder();
+            _removeFolderBtn = new ActionButton("Remove Selected", null, ActionButtonStyle.Surface, 152, 38);
+            _removeFolderBtn.Clicked += (_, _) => RemoveSelectedFolder();
 
-            _eventsHeaderLabel = new Label
+            folderButtons.Children.Add(_addFolderBtn);
+            folderButtons.Children.Add(_removeFolderBtn);
+            Grid.SetColumn(folderButtons, 1);
+
+            foldersGrid.Children.Add(_foldersListBox);
+            foldersGrid.Children.Add(folderButtons);
+            Grid.SetRow(foldersGrid, 3);
+
+            _eventsHeader = new TextBlock
             {
                 Text = "Live inspection log",
-                Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 290)
+                FontSize = 14,
+                FontWeight = FontWeight.SemiBold,
+                Margin = new Thickness(0, 0, 0, 8)
             };
+            Grid.SetRow(_eventsHeader, 4);
 
-            _eventsGrid = StyledGridHelper.CreateThemedGrid();
-            _eventsGrid.Location = new Point(28, 318);
-            _eventsGrid.Size = new Size(840, 310);
-            _eventsGrid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _eventsTable = new ModernTableWidget(
+                new TableColumnSpec("Status", new GridLength(120)),
+                new TableColumnSpec("Time", new GridLength(100)),
+                new TableColumnSpec("Event", new GridLength(100)),
+                new TableColumnSpec("File Path", new GridLength(2.4, GridUnitType.Star)),
+                new TableColumnSpec("Detail", new GridLength(1.5, GridUnitType.Star)));
+            Grid.SetRow(_eventsTable, 5);
 
-            _eventsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Time", FillWeight = 14 });
-            _eventsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Event", FillWeight = 12 });
-            _eventsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Status", FillWeight = 15 });
-            _eventsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "File Path", FillWeight = 37 });
-            _eventsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Details", FillWeight = 22 });
+            rootGrid.Children.Add(headerStack);
+            rootGrid.Children.Add(topBar);
+            rootGrid.Children.Add(_foldersHeader);
+            rootGrid.Children.Add(foldersGrid);
+            rootGrid.Children.Add(_eventsHeader);
+            rootGrid.Children.Add(_eventsTable);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_toggleBtn);
-            Controls.Add(_statusBadgeLabel);
-            Controls.Add(_foldersHeaderLabel);
-            Controls.Add(_foldersListBox);
-            Controls.Add(_addFolderBtn);
-            Controls.Add(_removeFolderBtn);
-            Controls.Add(_eventsHeaderLabel);
-            Controls.Add(_eventsGrid);
+            Content = rootGrid;
 
-            _monitor.EventLogged += OnMonitorEventLogged;
-            _monitor.StatusChanged += (_, _) => SafeUpdateStatusUi();
+            _monitor.EventLogged += OnEventLogged;
+            _monitor.StatusChanged += (_, _) => UpdateStatusUi();
 
             RefreshFolderList();
-            SafeUpdateStatusUi();
+            UpdateStatusUi();
             ApplyTheme(ThemeManager.Current);
         }
 
-        private void ToggleRealtime()
+        private void ToggleMonitor()
         {
             if (_monitor.IsRunning)
             {
@@ -157,30 +169,31 @@ namespace SentinelScan.UI.Views
                     this,
                     _monitor.IsRunning
                         ? $"Real-time watcher active on {_monitor.WatchedFolderCount} folder(s)."
-                        : "No valid folders available to monitor.");
+                        : "No valid directories available to watch.");
             }
-            SafeUpdateStatusUi();
+            UpdateStatusUi();
         }
 
-        private void AddWatchedFolder()
+        private async System.Threading.Tasks.Task AddWatchedFolderAsync()
         {
-            using var dlg = new FolderBrowserDialog
-            {
-                Description = "Select a directory to watch in real time",
-                UseDescriptionForTitle = true
-            };
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null) return;
 
-            if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+            IReadOnlyList<IStorageFolder> folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                if (!_store.Settings.RealtimeWatchedFolders.Contains(dlg.SelectedPath))
+                Title = "Select directory to watch in real time",
+                AllowMultiple = false
+            });
+
+            if (folders.Count > 0)
+            {
+                string? path = folders[0].TryGetLocalPath();
+                if (!string.IsNullOrWhiteSpace(path) && !_store.Settings.RealtimeWatchedFolders.Contains(path))
                 {
-                    _store.Settings.RealtimeWatchedFolders.Add(dlg.SelectedPath);
+                    _store.Settings.RealtimeWatchedFolders.Add(path);
                     _store.SaveSettings();
                     RefreshFolderList();
-                    if (_monitor.IsRunning)
-                    {
-                        _monitor.Start();
-                    }
+                    if (_monitor.IsRunning) _monitor.Start();
                 }
             }
         }
@@ -192,96 +205,79 @@ namespace SentinelScan.UI.Views
                 _store.Settings.RealtimeWatchedFolders.Remove(path);
                 _store.SaveSettings();
                 RefreshFolderList();
-                if (_monitor.IsRunning)
-                {
-                    _monitor.Start();
-                }
+                if (_monitor.IsRunning) _monitor.Start();
             }
         }
 
         private void RefreshFolderList()
         {
-            _foldersListBox.Items.Clear();
-            foreach (string dir in _store.Settings.RealtimeWatchedFolders)
-            {
-                _foldersListBox.Items.Add(dir);
-            }
+            _foldersListBox.ItemsSource = null;
+            _foldersListBox.ItemsSource = new List<string>(_store.Settings.RealtimeWatchedFolders);
         }
 
-        private void OnMonitorEventLogged(object? sender, RealtimeEvent evt)
+        private void OnEventLogged(object? sender, RealtimeEvent evt)
         {
-            if (IsDisposed)
+            Dispatcher.UIThread.Post(() =>
             {
-                return;
-            }
-
-            if (InvokeRequired)
-            {
-                BeginInvoke(new Action(() => OnMonitorEventLogged(sender, evt)));
-                return;
-            }
-
-            _eventsGrid.Rows.Insert(
-                0,
-                evt.TimestampLocal.ToString("HH:mm:ss"),
-                evt.EventType,
-                evt.Status,
-                evt.FilePath,
-                evt.Detail);
-
-            if (_eventsGrid.Rows.Count > 0)
-            {
-                DataGridViewRow row = _eventsGrid.Rows[0];
-                row.Cells[2].Style.ForeColor = evt.Severity.HasValue
-                    ? ThemeManager.Current.Danger
-                    : ThemeManager.Current.Success;
-            }
+                ThemePalette p = ThemeManager.Current;
+                Color badge = evt.Severity.HasValue ? p.Danger : p.Success;
+                _eventsTable.AddRow(
+                    evt,
+                    new[]
+                    {
+                        evt.Status,
+                        evt.TimestampLocal.ToString("HH:mm:ss"),
+                        evt.EventType,
+                        evt.FilePath,
+                        evt.Detail
+                    },
+                    badge,
+                    insertAtTop: true);
+            });
         }
 
-        private void SafeUpdateStatusUi()
+        private void UpdateStatusUi()
         {
-            if (InvokeRequired)
+            Dispatcher.UIThread.Post(() =>
             {
-                BeginInvoke(new Action(SafeUpdateStatusUi));
-                return;
-            }
-
-            if (_monitor.IsRunning)
-            {
-                _toggleBtn.Text = "Stop Watcher";
-                _toggleBtn.Variant = ButtonVariant.Danger;
-                _statusBadgeLabel.Text = $"Active — Monitoring {_monitor.WatchedFolderCount} folder(s)";
-                _statusBadgeLabel.ForeColor = ThemeManager.Current.Success;
-            }
-            else
-            {
-                _toggleBtn.Text = "Enable Watcher";
-                _toggleBtn.Variant = ButtonVariant.PrimaryBlue;
-                _statusBadgeLabel.Text = "Inactive — Click Enable Watcher to start background folder monitoring";
-                _statusBadgeLabel.ForeColor = ThemeManager.Current.TextMuted;
-            }
+                ThemePalette p = ThemeManager.Current;
+                if (_monitor.IsRunning)
+                {
+                    _toggleBtn.LabelText = "Stop Watcher";
+                    _toggleBtn.ButtonStyle = ActionButtonStyle.Danger;
+                    _statusBadge.Text = $"Active — Monitoring {_monitor.WatchedFolderCount} folder(s)";
+                    _statusBadge.Foreground = p.SuccessBrush;
+                }
+                else
+                {
+                    _toggleBtn.LabelText = "Enable Watcher";
+                    _toggleBtn.ButtonStyle = ActionButtonStyle.PrimaryBlue;
+                    _statusBadge.Text = "Inactive — Click Enable Watcher to monitor background file activity";
+                    _statusBadge.Foreground = p.TextMutedBrush;
+                }
+            });
         }
 
         public override void OnNavigatedTo()
         {
             RefreshFolderList();
-            SafeUpdateStatusUi();
+            UpdateStatusUi();
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
-            _foldersHeaderLabel.ForeColor = palette.TextPrimary;
-            _eventsHeaderLabel.ForeColor = palette.TextPrimary;
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _foldersHeader.Foreground = p.TextPrimaryBrush;
+            _eventsHeader.Foreground = p.TextPrimaryBrush;
+            _foldersListBox.Background = p.SurfaceBrush;
+            _foldersListBox.BorderBrush = p.BorderBrush;
 
-            _foldersListBox.BackColor = palette.Surface;
-            _foldersListBox.ForeColor = palette.TextPrimary;
-
-            StyledGridHelper.ApplyTheme(_eventsGrid, palette);
-            SafeUpdateStatusUi();
-            Invalidate(true);
+            _toggleBtn.RefreshColors();
+            _addFolderBtn.RefreshColors();
+            _removeFolderBtn.RefreshColors();
+            _eventsTable.ApplyTheme(p);
+            UpdateStatusUi();
         }
     }
 }

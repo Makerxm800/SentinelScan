@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Windows.Forms;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -14,18 +15,18 @@ namespace SentinelScan.UI.Views
     {
         private readonly FirewallInspectorService _firewallService;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
 
-        private readonly StatCardControl _domainCard;
-        private readonly StatCardControl _privateCard;
-        private readonly StatCardControl _publicCard;
+        private readonly StatCardWidget _profile1Card;
+        private readonly StatCardWidget _profile2Card;
+        private readonly StatCardWidget _profile3Card;
 
-        private readonly ModernButton _refreshBtn;
-        private readonly ModernButton _openWindowsFirewallBtn;
         private readonly TextBox _filterBox;
+        private readonly ActionButton _refreshBtn;
+        private readonly ActionButton _osFirewallBtn;
 
-        private readonly DataGridView _connectionsGrid;
+        private readonly ModernTableWidget _connectionsTable;
         private List<NetworkConnectionEntry> _allConnections = new List<NetworkConnectionEntry>();
 
         public event EventHandler<string>? StatusMessageChanged;
@@ -34,119 +35,112 @@ namespace SentinelScan.UI.Views
         {
             _firewallService = firewallService;
 
-            _titleLabel = new Label
+            var rootGrid = new Grid
+            {
+                Margin = new Thickness(30, 22, 30, 22),
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*")
+            };
+
+            var headerStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 14) };
+            _titleBlock = new TextBlock
             {
                 Text = "Firewall & Network Monitor",
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 20)
+                FontSize = 26,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
-                Text = "Read-only inspection of Windows Firewall profile states and active local TCP/UDP network endpoints.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 60)
+                Text = "Read-only inspection of OS firewall profiles and active local TCP/UDP sockets and listening ports.",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+            Grid.SetRow(headerStack, 0);
 
-            _domainCard = new StatCardControl("Domain Profile", "ON", StatAccentKind.Green)
+            var cardsWrap = new WrapPanel
             {
-                Location = new Point(28, 98),
-                Size = new Size(210, 90)
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 14)
             };
+            _profile1Card = new StatCardWidget("Domain Profile", "Active", StatStripeKind.Green, 224) { Margin = new Thickness(0, 0, 14, 10) };
+            _profile2Card = new StatCardWidget("Private Profile", "Active", StatStripeKind.Green, 224) { Margin = new Thickness(0, 0, 14, 10) };
+            _profile3Card = new StatCardWidget("Public Profile", "Active", StatStripeKind.Green, 224) { Margin = new Thickness(0, 0, 14, 10) };
+            cardsWrap.Children.Add(_profile1Card);
+            cardsWrap.Children.Add(_profile2Card);
+            cardsWrap.Children.Add(_profile3Card);
+            Grid.SetRow(cardsWrap, 1);
 
-            _privateCard = new StatCardControl("Private Profile", "ON", StatAccentKind.Green)
+            var toolbar = new WrapPanel
             {
-                Location = new Point(252, 98),
-                Size = new Size(210, 90)
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 14)
             };
-
-            _publicCard = new StatCardControl("Public Profile", "ON", StatAccentKind.Green)
-            {
-                Location = new Point(476, 98),
-                Size = new Size(210, 90)
-            };
-
             _filterBox = new TextBox
             {
-                PlaceholderText = "Filter by port, IP address, or state...",
-                Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(28, 208),
-                Size = new Size(270, 30)
+                Watermark = "Filter by port, IP address, or state...",
+                Width = 260,
+                Height = 38,
+                CornerRadius = new CornerRadius(8),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 8)
             };
-            _filterBox.TextChanged += (_, _) => PopulateFilteredConnections();
+            _filterBox.TextChanged += (_, _) => PopulateFiltered();
 
-            _refreshBtn = new ModernButton
-            {
-                Text = "Refresh Sockets",
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(310, 204),
-                Size = new Size(146, 36)
-            };
-            _refreshBtn.Click += (_, _) => RefreshFirewallData();
+            _refreshBtn = new ActionButton("Refresh Sockets", null, ActionButtonStyle.PrimaryBlue, 148, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _refreshBtn.Clicked += (_, _) => RefreshData();
 
-            _openWindowsFirewallBtn = new ModernButton
-            {
-                Text = "Windows Firewall...",
-                Icon = UiIcon.Firewall,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(468, 204),
-                Size = new Size(172, 36)
-            };
-            _openWindowsFirewallBtn.Click += (_, _) => OpenWindowsFirewallControlPanel();
+            _osFirewallBtn = new ActionButton("OS Firewall Settings", SvgIcons.Firewall, ActionButtonStyle.Surface, 184, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _osFirewallBtn.Clicked += (_, _) => PlatformShellHelper.OpenSystemFirewallSettings();
 
-            _connectionsGrid = StyledGridHelper.CreateThemedGrid();
-            _connectionsGrid.Location = new Point(28, 254);
-            _connectionsGrid.Size = new Size(920, 370);
-            _connectionsGrid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            toolbar.Children.Add(_filterBox);
+            toolbar.Children.Add(_refreshBtn);
+            toolbar.Children.Add(_osFirewallBtn);
+            Grid.SetRow(toolbar, 2);
 
-            _connectionsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Protocol", FillWeight = 11 });
-            _connectionsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Local Endpoint", FillWeight = 28 });
-            _connectionsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Remote Endpoint", FillWeight = 28 });
-            _connectionsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "State", FillWeight = 15 });
-            _connectionsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Scope", FillWeight = 18 });
+            _connectionsTable = new ModernTableWidget(
+                new TableColumnSpec("Protocol", new GridLength(95)),
+                new TableColumnSpec("Local Endpoint", new GridLength(1.6, GridUnitType.Star)),
+                new TableColumnSpec("Remote Endpoint", new GridLength(1.6, GridUnitType.Star)),
+                new TableColumnSpec("State", new GridLength(130)),
+                new TableColumnSpec("Scope", new GridLength(150)));
+            Grid.SetRow(_connectionsTable, 3);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_domainCard);
-            Controls.Add(_privateCard);
-            Controls.Add(_publicCard);
-            Controls.Add(_filterBox);
-            Controls.Add(_refreshBtn);
-            Controls.Add(_openWindowsFirewallBtn);
-            Controls.Add(_connectionsGrid);
+            rootGrid.Children.Add(headerStack);
+            rootGrid.Children.Add(cardsWrap);
+            rootGrid.Children.Add(toolbar);
+            rootGrid.Children.Add(_connectionsTable);
 
+            Content = rootGrid;
             ApplyTheme(ThemeManager.Current);
         }
 
-        public void RefreshFirewallData()
+        public void RefreshData()
         {
             List<FirewallProfileStatus> profiles = _firewallService.GetFirewallProfiles();
             if (profiles.Count >= 3)
             {
-                UpdateProfileCard(_domainCard, profiles[0]);
-                UpdateProfileCard(_privateCard, profiles[1]);
-                UpdateProfileCard(_publicCard, profiles[2]);
+                UpdateCard(_profile1Card, profiles[0]);
+                UpdateCard(_profile2Card, profiles[1]);
+                UpdateCard(_profile3Card, profiles[2]);
             }
 
             _allConnections = _firewallService.GetActiveNetworkConnections();
-            PopulateFilteredConnections();
+            PopulateFiltered();
             StatusMessageChanged?.Invoke(this, $"Enumerated {_allConnections.Count} active TCP/UDP endpoints.");
         }
 
-        private static void UpdateProfileCard(StatCardControl card, FirewallProfileStatus status)
+        private static void UpdateCard(StatCardWidget card, FirewallProfileStatus s)
         {
-            card.LabelText = $"{status.ProfileName} ({status.DefaultInboundAction} In)";
-            card.ValueText = status.Enabled ? "Active" : "Disabled";
-            card.AccentKind = status.Enabled ? StatAccentKind.Green : StatAccentKind.Red;
+            card.TitleText = $"{s.ProfileName} ({s.DefaultInboundAction})";
+            card.ValueText = s.Enabled ? "Active" : "Off";
+            card.StripeKind = s.Enabled ? StatStripeKind.Green : StatStripeKind.Red;
         }
 
-        private void PopulateFilteredConnections()
+        private void PopulateFiltered()
         {
-            string q = _filterBox.Text.Trim();
-            _connectionsGrid.SuspendLayout();
-            _connectionsGrid.Rows.Clear();
+            string q = (_filterBox.Text ?? string.Empty).Trim();
+            ThemePalette p = ThemeManager.Current;
+            _connectionsTable.ClearRows();
 
             foreach (NetworkConnectionEntry c in _allConnections)
             {
@@ -159,44 +153,34 @@ namespace SentinelScan.UI.Views
                     continue;
                 }
 
-                _connectionsGrid.Rows.Add(c.Protocol, c.LocalEndpoint, c.RemoteEndpoint, c.State, c.Scope);
-            }
-
-            _connectionsGrid.ResumeLayout();
-        }
-
-        private static void OpenWindowsFirewallControlPanel()
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "control.exe",
-                    Arguments = "firewall.cpl",
-                    UseShellExecute = true
-                });
-            }
-            catch
-            {
-                // Ignore if unavailable
+                Color badge = string.Equals(c.Protocol, "TCP", StringComparison.OrdinalIgnoreCase) ? p.Accent : p.AccentSecondary;
+                _connectionsTable.AddRow(
+                    c,
+                    new[] { c.Protocol, c.LocalEndpoint, c.RemoteEndpoint, c.State, c.Scope },
+                    badge);
             }
         }
 
         public override void OnNavigatedTo()
         {
-            RefreshFirewallData();
+            RefreshData();
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
-            _filterBox.BackColor = palette.SurfaceAlt;
-            _filterBox.ForeColor = palette.TextPrimary;
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _profile1Card.ApplyTheme(p);
+            _profile2Card.ApplyTheme(p);
+            _profile3Card.ApplyTheme(p);
 
-            StyledGridHelper.ApplyTheme(_connectionsGrid, palette);
-            Invalidate(true);
+            _filterBox.Background = p.SurfaceAltBrush;
+            _filterBox.BorderBrush = p.BorderBrush;
+            _filterBox.Foreground = p.TextPrimaryBrush;
+
+            _refreshBtn.RefreshColors();
+            _osFirewallBtn.RefreshColors();
+            _connectionsTable.ApplyTheme(p);
         }
     }
 }

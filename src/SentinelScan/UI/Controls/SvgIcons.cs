@@ -1,0 +1,41 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+
+namespace SentinelScan.UI.Controls
+{
+    public static class SvgIcons
+    {
+        public const string Shield = "M12 2L4 5.4V11.2C4 16.5 7.4 21.3 12 22.8C16.6 21.3 20 16.5 20 11.2V5.4L12 2Z";
+        public const string Dashboard = "M3 10.5L12 3L21 10.5V20C21 20.6 20.6 21 20 21H14.5V14.5H9.5V21H4C3.4 21 3 20.6 3 20V10.5Z";
+        public const string Scan = "M10.5 3A7.5 7.5 0 1 0 15.3 16.3L20.3 21.3L21.7 19.9L16.7 14.9A7.5 7.5 0 0 0 10.5 3ZM10.5 5A5.5 5.5 0 1 1 5 10.5A5.5 5.5 0 0 1 10.5 5Z";
+        public const string Realtime = "M12 10A2 2 0 1 0 14 12A2 2 0 0 0 12 10ZM7.05 7.05L5.64 5.64A9 9 0 0 0 5.64 18.36L7.05 16.95A7 7 0 0 1 7.05 7.05ZM18.36 5.64L16.95 7.05A7 7 0 0 1 16.95 16.95L18.36 18.36A9 9 0 0 0 18.36 5.64ZM9.88 9.88L8.46 8.46A5 5 0 0 0 8.46 15.54L9.88 14.12A3 3 0 0 1 9.88 9.88ZM15.54 8.46L14.12 9.88A3 3 0 0 1 14.12 14.12L15.54 15.54A5 5 0 0 0 15.54 8.46Z";
+        public const string Processes = "M12 8A4 4 0 1 0 16 12A4 4 0 0 0 12 8ZM12 14A2 2 0 1 1 14 12A2 2 0 0 1 12 14ZM19.4 13A7.7 7.7 0 0 0 19.4 11L21.5 9.3L19.5 5.8L17 6.8A7.5 7.5 0 0 0 15.3 5.8L14.9 3.1H10.9L10.5 5.8A7.5 7.5 0 0 0 8.8 6.8L6.3 5.8L4.3 9.3L6.4 11A7.7 7.7 0 0 0 6.4 13L4.3 14.7L6.3 18.2L8.8 17.2A7.5 7.5 0 0 0 10.5 18.2L10.9 20.9H14.9L15.3 18.2A7.5 7.5 0 0 0 17 17.2L19.5 18.2L21.5 14.7L19.4 13Z";
+        public const string Quarantine = "M17 9H16V7A4 4 0 0 0 8 7V9H7A2 2 0 0 0 5 11V19A2 2 0 0 0 7 21H17A2 2 0 0 0 19 19V11A2 2 0 0 0 17 9ZM10 7A2 2 0 0 1 14 7V9H10V7ZM12 16.5A1.5 1.5 0 1 1 13.5 15A1.5 1.5 0 0 1 12 16.5Z";
+        public const string Shredder = "M9 3V4H4V6H5V19A2 2 0 0 0 7 21H17A2 2 0 0 0 19 19V6H20V4H15V3H9ZM7 6H17V19H7V6ZM9 8V17H11V8H9ZM13 8V17H15V8H13Z";
+        public const string Startup = "M13 2L4 14H11L10 22L20 10H13L13 2Z";
+        public const string Firewall = "M12 2L4 5.4V11.2C4 16.5 7.4 21.3 12 22.8C16.6 21.3 20 16.5 20 11.2V5.4L12 2ZM12 4.2V20.6C8.6 19.2 6 15.4 6 11.2V6.8L12 4.2Z";
+        public const string History = "M5 3A2 2 0 0 0 3 5V19A2 2 0 0 0 5 21H19A2 2 0 0 0 21 19V5A2 2 0 0 0 19 3H5ZM7 17V12H9V17H7ZM11 17V7H13V17H11ZM15 17V10H17V17H15Z";
+        public const string Definitions = "M4 4A2 2 0 0 0 2 6V18A2 2 0 0 0 4 20H11V4H4ZM13 4V20H20A2 2 0 0 0 22 18V6A2 2 0 0 0 20 4H13Z";
+        public const string About = "M12 2A10 10 0 1 0 22 12A10 10 0 0 0 12 2ZM13 17H11V11H13V17ZM13 9H11V7H13V9Z";
+        public const string Microscope = "M9.5 3H12.5V9H9.5V3ZM7 9H15V11H7V9ZM14.5 11A4.5 4.5 0 0 1 14.5 20H5V18H14.5A2.5 2.5 0 0 0 14.5 13H13V11H14.5ZM6 14H12V16H6V14Z";
+        public const string Folder = "M10 4L12 6H20A2 2 0 0 1 22 8V18A2 2 0 0 1 20 20H4A2 2 0 0 1 2 18V6A2 2 0 0 1 4 4H10Z";
+        public const string FloppyDisk = "M5 3A2 2 0 0 0 3 5V19A2 2 0 0 0 5 21H19A2 2 0 0 0 21 19V7.5L16.5 3H5ZM7 5H15V9H7V5ZM7 13H17V19H7V13Z";
+        public const string Play = "M8 5V19L19 12L8 5Z";
+        public const string Tools = "M22.7 19L13.6 9.9C14.5 7.6 14 4.9 12.1 3C10.1 1 7.1 0.6 4.7 1.7L9 6L6 9L1.6 4.7C0.4 7.1 0.9 10.1 2.9 12.1C4.8 14 7.5 14.5 9.8 13.6L18.9 22.7C19.3 23.1 19.9 23.1 20.3 22.7L22.6 20.4C23.1 20 23.1 19.3 22.7 19Z";
+        public const string Hamburger = "M3 6H21V8H3V6ZM3 11H21V13H3V11ZM3 16H21V18H3V16Z";
+        public const string Gear = Processes;
+        public const string UpdateArrows = "M17.65 6.35A7.95 7.95 0 0 0 12 4A8 8 0 0 0 4.07 11H6.1A6 6 0 0 1 16.24 7.76L13 11H20V4L17.65 6.35ZM17.9 13A6 6 0 0 1 7.76 16.24L11 13H4V20L6.35 17.65A7.95 7.95 0 0 0 12 20A8 8 0 0 0 19.93 13H17.9Z";
+
+        public static PathIcon Create(string pathData, double size, IBrush foreground)
+        {
+            return new PathIcon
+            {
+                Data = StreamGeometry.Parse(pathData),
+                Width = size,
+                Height = size,
+                Foreground = foreground
+            };
+        }
+    }
+}

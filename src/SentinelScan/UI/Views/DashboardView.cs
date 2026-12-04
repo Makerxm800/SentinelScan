@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.IO;
-using System.Windows.Forms;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -15,27 +19,28 @@ namespace SentinelScan.UI.Views
         private readonly AppDataStore _store;
         private readonly QuarantineService _quarantine;
 
-        private readonly Label _titleLabel;
-        private readonly Label _subtitleLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _subtitleBlock;
 
-        private readonly StatCardControl _filesScannedCard;
-        private readonly StatCardControl _findingsCard;
-        private readonly StatCardControl _criticalCard;
-        private readonly StatCardControl _quarantinedCard;
+        private readonly StatCardWidget _filesScannedCard;
+        private readonly StatCardWidget _findingsCard;
+        private readonly StatCardWidget _criticalCard;
+        private readonly StatCardWidget _quarantinedCard;
 
-        private readonly Label _scanModesHeader;
-        private readonly ModernButton _quickScanBtn;
-        private readonly ModernButton _deepScanBtn;
-        private readonly ModernButton _customScanBtn;
+        private readonly TextBlock _scanModesHeader;
+        private readonly ActionButton _quickScanBtn;
+        private readonly ActionButton _deepScanBtn;
+        private readonly ActionButton _customScanBtn;
 
-        private readonly Label _devicesHeader;
-        private readonly FlowLayoutPanel _devicesFlow;
+        private readonly TextBlock _devicesHeader;
+        private readonly WrapPanel _devicesWrap;
+        private readonly List<DriveCardWidget> _driveCards = new List<DriveCardWidget>();
 
-        private readonly Label _shortcutsHeader;
-        private readonly ModernButton _realtimeShortcutBtn;
-        private readonly ModernButton _quarantineShortcutBtn;
-        private readonly ModernButton _toolsShortcutBtn;
-        private readonly ModernButton _updatesShortcutBtn;
+        private readonly TextBlock _shortcutsHeader;
+        private readonly ActionButton _realtimeBtn;
+        private readonly ActionButton _quarantineBtn;
+        private readonly ActionButton _toolsBtn;
+        private readonly ActionButton _updatesBtn;
 
         public event EventHandler<ScanModeType>? StartScanModeRequested;
         public event EventHandler<string>? StartPathScanRequested;
@@ -47,185 +52,141 @@ namespace SentinelScan.UI.Views
             _store = store;
             _quarantine = quarantine;
 
-            Padding = new Padding(28, 22, 28, 24);
+            var rootStack = new StackPanel
+            {
+                Margin = new Thickness(30, 24, 30, 28),
+                Spacing = 22
+            };
 
-            _titleLabel = new Label
+            // Header section
+            var headerStack = new StackPanel { Spacing = 5 };
+            _titleBlock = new TextBlock
             {
                 Text = "Dashboard",
-                Font = new Font("Segoe UI", 21f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(26, 20)
+                FontSize = 28,
+                FontWeight = FontWeight.Bold
             };
-
-            _subtitleLabel = new Label
+            _subtitleBlock = new TextBlock
             {
                 Text = "Quick access to scans, protection, and tools.",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(28, 63)
+                FontSize = 13
+            };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_subtitleBlock);
+
+            // 4 Stat cards row
+            var statsWrap = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal
             };
 
-            // 4 Stat Cards Row (matching screenshot layout & accent stripes)
-            _filesScannedCard = new StatCardControl("Files scanned", "0", StatAccentKind.Blue)
-            {
-                Location = new Point(28, 102),
-                Size = new Size(182, 94)
-            };
+            _filesScannedCard = new StatCardWidget("Files scanned", "0", StatStripeKind.Blue) { Margin = new Thickness(0, 0, 14, 10) };
+            _findingsCard = new StatCardWidget("Findings", "0", StatStripeKind.Amber) { Margin = new Thickness(0, 0, 14, 10) };
+            _criticalCard = new StatCardWidget("Critical", "0", StatStripeKind.Red) { Margin = new Thickness(0, 0, 14, 10) };
+            _quarantinedCard = new StatCardWidget("Quarantined", "0", StatStripeKind.Green) { Margin = new Thickness(0, 0, 14, 10) };
 
-            _findingsCard = new StatCardControl("Findings", "0", StatAccentKind.Amber)
-            {
-                Location = new Point(224, 102),
-                Size = new Size(182, 94)
-            };
-
-            _criticalCard = new StatCardControl("Critical", "0", StatAccentKind.Red)
-            {
-                Location = new Point(420, 102),
-                Size = new Size(182, 94)
-            };
-
-            _quarantinedCard = new StatCardControl("Quarantined", "0", StatAccentKind.Green)
-            {
-                Location = new Point(616, 102),
-                Size = new Size(182, 94)
-            };
+            statsWrap.Children.Add(_filesScannedCard);
+            statsWrap.Children.Add(_findingsCard);
+            statsWrap.Children.Add(_criticalCard);
+            statsWrap.Children.Add(_quarantinedCard);
 
             // Scan modes section
-            _scanModesHeader = new Label
+            var scanModesStack = new StackPanel { Spacing = 12 };
+            _scanModesHeader = new TextBlock
             {
                 Text = "Scan modes",
-                Font = new Font("Segoe UI Semibold", 11f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 224)
+                FontSize = 15,
+                FontWeight = FontWeight.SemiBold
             };
 
-            _quickScanBtn = new ModernButton
+            var modesRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            _quickScanBtn = new ActionButton("Quick Scan", SvgIcons.Startup, ActionButtonStyle.PrimaryBlue, 204, 48, 8)
             {
-                Text = "Quick Scan",
-                Icon = UiIcon.Lightning,
-                Variant = ButtonVariant.PrimaryBlue,
-                CornerRadius = 7f,
-                Location = new Point(28, 256),
-                Size = new Size(202, 48)
+                Margin = new Thickness(0, 0, 12, 8)
             };
-            _quickScanBtn.Click += (_, _) => StartScanModeRequested?.Invoke(this, ScanModeType.Quick);
+            _quickScanBtn.Clicked += (_, _) => StartScanModeRequested?.Invoke(this, ScanModeType.Quick);
 
-            _deepScanBtn = new ModernButton
+            _deepScanBtn = new ActionButton("Deep Scan", SvgIcons.Microscope, ActionButtonStyle.SecondaryPurple, 204, 48, 8)
             {
-                Text = "Deep Scan",
-                Icon = UiIcon.Microscope,
-                Variant = ButtonVariant.SecondaryPurple,
-                CornerRadius = 7f,
-                Location = new Point(242, 256),
-                Size = new Size(202, 48)
+                Margin = new Thickness(0, 0, 12, 8)
             };
-            _deepScanBtn.Click += (_, _) => StartScanModeRequested?.Invoke(this, ScanModeType.Deep);
+            _deepScanBtn.Clicked += (_, _) => StartScanModeRequested?.Invoke(this, ScanModeType.Deep);
 
-            _customScanBtn = new ModernButton
+            _customScanBtn = new ActionButton("Custom", SvgIcons.Folder, ActionButtonStyle.Surface, 184, 48, 8)
             {
-                Text = "Custom",
-                Icon = UiIcon.Folder,
-                Variant = ButtonVariant.Surface,
-                CornerRadius = 7f,
-                Location = new Point(456, 256),
-                Size = new Size(182, 48)
+                Margin = new Thickness(0, 0, 12, 8)
             };
-            _customScanBtn.Click += (_, _) => PromptCustomFolderScan();
+            _customScanBtn.Clicked += async (_, _) => await PromptCustomFolderScanAsync();
+
+            modesRow.Children.Add(_quickScanBtn);
+            modesRow.Children.Add(_deepScanBtn);
+            modesRow.Children.Add(_customScanBtn);
+            scanModesStack.Children.Add(_scanModesHeader);
+            scanModesStack.Children.Add(modesRow);
 
             // Your devices section
-            _devicesHeader = new Label
+            var devicesStack = new StackPanel { Spacing = 12 };
+            _devicesHeader = new TextBlock
             {
                 Text = "Your devices",
-                Font = new Font("Segoe UI Semibold", 11f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 332)
+                FontSize = 15,
+                FontWeight = FontWeight.SemiBold
             };
-
-            _devicesFlow = new FlowLayoutPanel
-            {
-                Location = new Point(25, 364),
-                Size = new Size(940, 174),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                AutoSize = true,
-                WrapContents = true,
-                BackColor = Color.Transparent,
-                Margin = Padding.Empty
-            };
+            _devicesWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            devicesStack.Children.Add(_devicesHeader);
+            devicesStack.Children.Add(_devicesWrap);
 
             // Shortcuts section
-            _shortcutsHeader = new Label
+            var shortcutsStack = new StackPanel { Spacing = 12 };
+            _shortcutsHeader = new TextBlock
             {
                 Text = "Shortcuts",
-                Font = new Font("Segoe UI Semibold", 11f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 560)
+                FontSize = 15,
+                FontWeight = FontWeight.SemiBold
             };
 
-            _realtimeShortcutBtn = new ModernButton
+            var shortcutsRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            _realtimeBtn = new ActionButton("Real-time", SvgIcons.Realtime, ActionButtonStyle.Surface, 162, 40, 8)
             {
-                Text = "Real-time",
-                Icon = UiIcon.Realtime,
-                Variant = ButtonVariant.Surface,
-                CornerRadius = 7f,
-                Font = new Font("Segoe UI", 9.25f, FontStyle.Regular),
-                Location = new Point(28, 592),
-                Size = new Size(164, 40)
+                Margin = new Thickness(0, 0, 12, 8)
             };
-            _realtimeShortcutBtn.Click += (_, _) => NavigateRequested?.Invoke(this, "Realtime");
+            _realtimeBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Realtime");
 
-            _quarantineShortcutBtn = new ModernButton
+            _quarantineBtn = new ActionButton("Quarantine", SvgIcons.Quarantine, ActionButtonStyle.Surface, 162, 40, 8)
             {
-                Text = "Quarantine",
-                Icon = UiIcon.Quarantine,
-                Variant = ButtonVariant.Surface,
-                CornerRadius = 7f,
-                Font = new Font("Segoe UI", 9.25f, FontStyle.Regular),
-                Location = new Point(204, 592),
-                Size = new Size(164, 40)
+                Margin = new Thickness(0, 0, 12, 8)
             };
-            _quarantineShortcutBtn.Click += (_, _) => NavigateRequested?.Invoke(this, "Quarantine");
+            _quarantineBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Quarantine");
 
-            _toolsShortcutBtn = new ModernButton
+            _toolsBtn = new ActionButton("Tools", SvgIcons.Tools, ActionButtonStyle.Surface, 152, 40, 8)
             {
-                Text = "Tools",
-                Icon = UiIcon.Tools,
-                Variant = ButtonVariant.Surface,
-                CornerRadius = 7f,
-                Font = new Font("Segoe UI", 9.25f, FontStyle.Regular),
-                Location = new Point(380, 592),
-                Size = new Size(150, 40)
+                Margin = new Thickness(0, 0, 12, 8)
             };
-            _toolsShortcutBtn.Click += (_, _) => NavigateRequested?.Invoke(this, "Shredder");
+            _toolsBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Shredder");
 
-            _updatesShortcutBtn = new ModernButton
+            _updatesBtn = new ActionButton("Check Updates", SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 174, 40, 8)
             {
-                Text = "Check Updates",
-                Icon = UiIcon.UpdateArrows,
-                Variant = ButtonVariant.Surface,
-                CornerRadius = 7f,
-                Font = new Font("Segoe UI", 9.25f, FontStyle.Regular),
-                Location = new Point(542, 592),
-                Size = new Size(168, 40)
+                Margin = new Thickness(0, 0, 12, 8)
             };
-            _updatesShortcutBtn.Click += (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty);
+            _updatesBtn.Clicked += (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_subtitleLabel);
-            Controls.Add(_filesScannedCard);
-            Controls.Add(_findingsCard);
-            Controls.Add(_criticalCard);
-            Controls.Add(_quarantinedCard);
-            Controls.Add(_scanModesHeader);
-            Controls.Add(_quickScanBtn);
-            Controls.Add(_deepScanBtn);
-            Controls.Add(_customScanBtn);
-            Controls.Add(_devicesHeader);
-            Controls.Add(_devicesFlow);
-            Controls.Add(_shortcutsHeader);
-            Controls.Add(_realtimeShortcutBtn);
-            Controls.Add(_quarantineShortcutBtn);
-            Controls.Add(_toolsShortcutBtn);
-            Controls.Add(_updatesShortcutBtn);
+            shortcutsRow.Children.Add(_realtimeBtn);
+            shortcutsRow.Children.Add(_quarantineBtn);
+            shortcutsRow.Children.Add(_toolsBtn);
+            shortcutsRow.Children.Add(_updatesBtn);
+            shortcutsStack.Children.Add(_shortcutsHeader);
+            shortcutsStack.Children.Add(shortcutsRow);
+
+            rootStack.Children.Add(headerStack);
+            rootStack.Children.Add(statsWrap);
+            rootStack.Children.Add(scanModesStack);
+            rootStack.Children.Add(devicesStack);
+            rootStack.Children.Add(shortcutsStack);
+
+            Content = new ScrollViewer
+            {
+                Content = rootStack
+            };
 
             _quarantine.QuarantineChanged += (_, _) => UpdateStats();
 
@@ -234,93 +195,104 @@ namespace SentinelScan.UI.Views
             ApplyTheme(ThemeManager.Current);
         }
 
-        private void PromptCustomFolderScan()
+        private async System.Threading.Tasks.Task PromptCustomFolderScanAsync()
         {
-            using var dialog = new FolderBrowserDialog
+            TopLevel? top = TopLevel.GetTopLevel(this);
+            if (top == null)
             {
-                Description = "Select a folder or drive to scan with SentinelScan",
-                UseDescriptionForTitle = true,
-                ShowNewFolderButton = false
-            };
+                return;
+            }
 
-            if (dialog.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
+            IReadOnlyList<IStorageFolder> picked = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                StartPathScanRequested?.Invoke(this, dialog.SelectedPath);
+                Title = "Select a folder or drive to scan with SentinelScan",
+                AllowMultiple = false
+            });
+
+            if (picked.Count > 0)
+            {
+                string? localPath = picked[0].TryGetLocalPath();
+                if (!string.IsNullOrWhiteSpace(localPath))
+                {
+                    StartPathScanRequested?.Invoke(this, localPath);
+                }
             }
         }
 
         public void PopulateDevices()
         {
-            _devicesFlow.SuspendLayout();
-            foreach (Control c in _devicesFlow.Controls)
-            {
-                c.Dispose();
-            }
-            _devicesFlow.Controls.Clear();
+            _driveCards.Clear();
+            _devicesWrap.Children.Clear();
 
             try
             {
                 DriveInfo[] drives = DriveInfo.GetDrives();
-                foreach (DriveInfo drive in drives)
+                foreach (DriveInfo d in drives)
                 {
-                    if (!drive.IsReady)
+                    if (!d.IsReady || d.TotalSize <= 0)
                     {
                         continue;
                     }
 
-                    var card = new DriveCardControl(drive)
+                    string root = d.RootDirectory.FullName;
+
+                    // On macOS, filter out internal APFS system mount points (/System/Volumes/*, /dev, /private)
+                    if (OperatingSystem.IsMacOS())
                     {
-                        Margin = new Padding(3, 0, 14, 12)
+                        if (root != "/" && !root.StartsWith("/Volumes/", StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+                    }
+
+                    string displayName;
+                    if (OperatingSystem.IsMacOS())
+                    {
+                        displayName = root == "/"
+                            ? (string.IsNullOrWhiteSpace(d.VolumeLabel) || d.VolumeLabel == "/" ? "Macintosh HD" : d.VolumeLabel)
+                            : Path.GetFileName(root.TrimEnd('/'));
+                    }
+                    else
+                    {
+                        displayName = root.TrimEnd('\\');
+                    }
+
+                    string typeLabel = d.DriveType switch
+                    {
+                        DriveType.Removable => "Removable disk",
+                        DriveType.Network => "Network drive",
+                        DriveType.CDRom => "Optical drive",
+                        _ => "Local disk"
                     };
-                    card.ScanDriveRequested += (_, rootPath) => StartPathScanRequested?.Invoke(this, rootPath);
-                    _devicesFlow.Controls.Add(card);
+
+                    long total = d.TotalSize;
+                    long used = Math.Max(0L, total - d.AvailableFreeSpace);
+
+                    var card = new DriveCardWidget(root, displayName, typeLabel, used, total);
+                    card.ScanRequested += (_, targetRoot) => StartPathScanRequested?.Invoke(this, targetRoot);
+                    _driveCards.Add(card);
+                    _devicesWrap.Children.Add(card);
                 }
             }
             catch
             {
-                // Ignore drive query failure
-            }
-
-            _devicesFlow.ResumeLayout();
-            RepositionShortcutsBelowDevices();
-        }
-
-        private void RepositionShortcutsBelowDevices()
-        {
-            int bottomOfDevices = Math.Max(536, _devicesFlow.Bottom + 18);
-            _shortcutsHeader.Location = new Point(28, bottomOfDevices);
-            _realtimeShortcutBtn.Location = new Point(28, bottomOfDevices + 32);
-            _quarantineShortcutBtn.Location = new Point(204, bottomOfDevices + 32);
-            _toolsShortcutBtn.Location = new Point(380, bottomOfDevices + 32);
-            _updatesShortcutBtn.Location = new Point(542, bottomOfDevices + 32);
-        }
-
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            if (_devicesFlow != null)
-            {
-                _devicesFlow.MaximumSize = new Size(Math.Max(300, ClientSize.Width - 56), 0);
-                RepositionShortcutsBelowDevices();
+                // Ignore volume enumeration errors
             }
         }
 
         public void UpdateStats(int? filesScanned = null, int? findings = null, int? critical = null)
         {
-            if (InvokeRequired)
+            Dispatcher.UIThread.Post(() =>
             {
-                BeginInvoke(new Action(() => UpdateStats(filesScanned, findings, critical)));
-                return;
-            }
+                int fs = filesScanned ?? _store.Settings.LastScanFilesScanned;
+                int fd = findings ?? _store.Settings.LastScanFindings;
+                int cr = critical ?? _store.Settings.LastScanCritical;
 
-            int fs = filesScanned ?? _store.Settings.LastScanFilesScanned;
-            int fd = findings ?? _store.Settings.LastScanFindings;
-            int cr = critical ?? _store.Settings.LastScanCritical;
-
-            _filesScannedCard.ValueText = fs.ToString("N0");
-            _findingsCard.ValueText = fd.ToString("N0");
-            _criticalCard.ValueText = cr.ToString("N0");
-            _quarantinedCard.ValueText = _quarantine.Count.ToString("N0");
+                _filesScannedCard.ValueText = fs.ToString("N0");
+                _findingsCard.ValueText = fd.ToString("N0");
+                _criticalCard.ValueText = cr.ToString("N0");
+                _quarantinedCard.ValueText = _quarantine.Count.ToString("N0");
+            });
         }
 
         public override void OnNavigatedTo()
@@ -329,16 +301,32 @@ namespace SentinelScan.UI.Views
             UpdateStats();
         }
 
-        public override void ApplyTheme(ThemePalette palette)
+        public override void ApplyTheme(ThemePalette p)
         {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _subtitleLabel.ForeColor = palette.TextMuted;
-            _scanModesHeader.ForeColor = palette.TextPrimary;
-            _devicesHeader.ForeColor = palette.TextPrimary;
-            _shortcutsHeader.ForeColor = palette.TextPrimary;
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _subtitleBlock.Foreground = p.TextMutedBrush;
+            _scanModesHeader.Foreground = p.TextPrimaryBrush;
+            _devicesHeader.Foreground = p.TextPrimaryBrush;
+            _shortcutsHeader.Foreground = p.TextPrimaryBrush;
 
-            Invalidate(true);
+            _filesScannedCard.ApplyTheme(p);
+            _findingsCard.ApplyTheme(p);
+            _criticalCard.ApplyTheme(p);
+            _quarantinedCard.ApplyTheme(p);
+
+            _quickScanBtn.RefreshColors();
+            _deepScanBtn.RefreshColors();
+            _customScanBtn.RefreshColors();
+
+            foreach (DriveCardWidget card in _driveCards)
+            {
+                card.ApplyTheme(p);
+            }
+
+            _realtimeBtn.RefreshColors();
+            _quarantineBtn.RefreshColors();
+            _toolsBtn.RefreshColors();
+            _updatesBtn.RefreshColors();
         }
     }
 }

@@ -13,7 +13,8 @@ namespace SentinelScan.Services
     {
         private static readonly HashSet<string> ExecutableExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".exe", ".scr", ".com", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".pif", ".msi", ".ps1"
+            ".exe", ".scr", ".com", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".pif", ".msi", ".ps1",
+            ".command", ".tool", ".pkg", ".sh", ".action", ".workflow"
         };
 
         private static readonly HashSet<string> BaitExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -25,7 +26,7 @@ namespace SentinelScan.Services
 
         private static readonly HashSet<string> PeExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".exe", ".dll", ".scr", ".sys", ".ocx", ".cpl", ".efi"
+            ".exe", ".dll", ".scr", ".sys", ".ocx", ".cpl", ".efi", ".dylib", ".so"
         };
 
         private static readonly string[] RansomNotePrefixes = new[]
@@ -54,7 +55,14 @@ namespace SentinelScan.Services
 
             AddIfExists(targets, Path.Combine(userProfile, "Downloads"));
             AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.Startup));
+            if (OperatingSystem.IsMacOS())
+            {
+                AddIfExists(targets, Path.Combine(userProfile, "Library", "LaunchAgents"));
+            }
+            else
+            {
+                AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.Startup));
+            }
             AddIfExists(targets, Path.GetTempPath());
 
             return targets;
@@ -64,8 +72,16 @@ namespace SentinelScan.Services
         {
             var targets = new List<string>();
             AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
-            AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup));
+            if (OperatingSystem.IsMacOS())
+            {
+                AddIfExists(targets, "/Users/Shared");
+                AddIfExists(targets, "/Library/LaunchAgents");
+            }
+            else
+            {
+                AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
+                AddIfExists(targets, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup));
+            }
             return targets;
         }
 
@@ -502,16 +518,19 @@ namespace SentinelScan.Services
             if (length >= 64)
             {
                 bool isValidPe = CheckIsWindowsPe(info.FullName);
+                bool isValidMachO = !isValidPe && CheckIsMacMachO(info.FullName);
+                bool isNativeBinary = isValidPe || isValidMachO;
 
-                // 7. Disguised PE Binary (MZ+PE header inside .jpg/.pdf/.txt/etc.)
-                if (isValidPe && _definitions.IsRuleEnabled("HEUR.DisguisedPE") && BaitExtensions.Contains(extension))
+                // 7. Disguised PE / Mach-O Binary (native header inside .jpg/.pdf/.txt/etc.)
+                if (isNativeBinary && _definitions.IsRuleEnabled("HEUR.DisguisedPE") && BaitExtensions.Contains(extension))
                 {
                     double ent = CalculateFileEntropy(info.FullName, maxSampleBytes: 2 * 1024 * 1024);
+                    string binKind = isValidMachO ? "MachOBinary" : "PEBinary";
                     return CreateFinding(
                         info,
                         "HEUR.DisguisedPE",
-                        $"Heur.Disguised.PEBinary ({extension})",
-                        $"File carries non-executable extension '{extension}' but contains a compiled Windows MZ/PE executable header.",
+                        $"Heur.Disguised.{binKind} ({extension})",
+                        $"File carries non-executable extension '{extension}' but contains a compiled native executable header.",
                         ThreatSeverity.High,
                         ent,
                         EnsureHash(info.FullName, sha256));
@@ -524,7 +543,7 @@ namespace SentinelScan.Services
                     string? parentDir = info.DirectoryName?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     if (!string.IsNullOrEmpty(parentDir) && string.Equals(parentDir, tempRoot, StringComparison.OrdinalIgnoreCase))
                     {
-                        double ent = isValidPe ? CalculateFileEntropy(info.FullName, 1024 * 1024) : 0.0;
+                        double ent = isNativeBinary ? CalculateFileEntropy(info.FullName, 1024 * 1024) : 0.0;
                         return CreateFinding(
                             info,
                             "HEUR.TempExecutable",
@@ -536,8 +555,8 @@ namespace SentinelScan.Services
                     }
                 }
 
-                // 9. High-Entropy Packed PE Binary
-                if (isValidPe && _definitions.IsRuleEnabled("HEUR.HighEntropyPacked") && PeExtensions.Contains(extension))
+                // 9. High-Entropy Packed Native Binary
+                if (isNativeBinary && _definitions.IsRuleEnabled("HEUR.HighEntropyPacked") && (PeExtensions.Contains(extension) || isValidMachO))
                 {
                     double entropy = CalculateFileEntropy(info.FullName, maxSampleBytes: 2 * 1024 * 1024);
                     if (entropy >= _store.Settings.HighEntropyThreshold)
@@ -545,8 +564,8 @@ namespace SentinelScan.Services
                         return CreateFinding(
                             info,
                             "HEUR.HighEntropyPacked",
-                            "Heur.Packed.HighEntropyPE",
-                            $"PE binary has high Shannon byte entropy ({entropy:F2} / 8.00), typical of packed or encrypted payloads.",
+                            "Heur.Packed.HighEntropyBinary",
+                            $"Executable binary has high Shannon byte entropy ({entropy:F2} / 8.00), typical of packed or encrypted payloads.",
                             ThreatSeverity.Low,
                             entropy,
                             EnsureHash(info.FullName, sha256));
@@ -633,6 +652,32 @@ namespace SentinelScan.Services
                 }
 
                 return peSig[0] == 0x50 && peSig[1] == 0x45 && peSig[2] == 0x00 && peSig[3] == 0x00; // "PE\0\0"
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool CheckIsMacMachO(string filePath)
+        {
+            try
+            {
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (fs.Length < 32)
+                {
+                    return false;
+                }
+
+                Span<byte> magic = stackalloc byte[4];
+                if (fs.Read(magic) < 4)
+                {
+                    return false;
+                }
+
+                uint m = BitConverter.ToUInt32(magic);
+                // MH_MAGIC (0xFEEDFACE), MH_CIGAM (0xCEFAEDFE), MH_MAGIC_64 (0xFEEDFACF), MH_CIGAM_64 (0xCFFAEDFE)
+                return m == 0xFEEDFACEu || m == 0xCEFAEDFEu || m == 0xFEEDFACFu || m == 0xCFFAEDFEu;
             }
             catch
             {

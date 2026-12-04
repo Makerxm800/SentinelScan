@@ -1,7 +1,9 @@
 using System;
-using System.Diagnostics;
-using System.Drawing;
-using System.Windows.Forms;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -14,21 +16,23 @@ namespace SentinelScan.UI.Views
         private readonly AppDataStore _store;
         private readonly UpdateCheckerService _updateChecker;
 
-        private readonly Label _titleLabel;
-        private readonly Label _versionLabel;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _versionBlock;
 
-        private readonly Panel _updatesCard;
-        private readonly Label _updatesHeader;
-        private readonly Label _updateStatusLabel;
-        private readonly Label _releaseNotesLabel;
-        private readonly ModernButton _checkUpdatesBtn;
-        private readonly ModernButton _openReleaseBtn;
+        private readonly Border _updatesCard;
+        private readonly TextBlock _updatesHeader;
+        private readonly TextBlock _updateStatusText;
+        private readonly TextBlock _releaseNotesText;
+        private readonly ActionButton _checkUpdatesBtn;
+        private readonly ActionButton _openReleaseBtn;
 
-        private readonly Panel _infoCard;
-        private readonly Label _summaryText;
-        private readonly Panel _disclaimerCard;
-        private readonly Label _disclaimerText;
-        private readonly ModernButton _openDataFolderBtn;
+        private readonly Border _infoCard;
+        private readonly TextBlock _summaryText;
+
+        private readonly Border _disclaimerCard;
+        private readonly TextBlock _disclaimerText;
+
+        private readonly ActionButton _openDataFolderBtn;
 
         private string _latestReleaseUrl = UpdateCheckerService.ReleasesPageUrl;
         private bool _isChecking;
@@ -40,151 +44,135 @@ namespace SentinelScan.UI.Views
             _store = store;
             _updateChecker = updateChecker;
 
-            _titleLabel = new Label
+            string osLabel = OperatingSystem.IsMacOS() ? "macOS Native (.app)" : "Windows Native (.exe)";
+
+            var rootStack = new StackPanel
+            {
+                Margin = new Thickness(30, 22, 30, 28),
+                Spacing = 18,
+                MaxWidth = 900,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+
+            var headerStack = new StackPanel { Spacing = 4 };
+            _titleBlock = new TextBlock
             {
                 Text = "SentinelScan",
-                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 22)
+                FontSize = 28,
+                FontWeight = FontWeight.Bold
             };
-
-            _versionLabel = new Label
+            _versionBlock = new TextBlock
             {
-                Text = $"Version {UpdateCheckerService.CurrentVersionString}  ·  Offline Heuristic PC Security Toolkit  ·  C# Windows Forms (.NET 8)",
-                Font = new Font("Segoe UI", 9.75f, FontStyle.Regular),
-                AutoSize = true,
-                Location = new Point(30, 66)
+                Text = $"Version {UpdateCheckerService.CurrentVersionString}  ·  Offline Heuristic Security Suite  ·  .NET 10 · {osLabel}",
+                FontSize = 13
             };
+            headerStack.Children.Add(_titleBlock);
+            headerStack.Children.Add(_versionBlock);
 
-            // Software Updates card
-            _updatesCard = new Panel
-            {
-                Location = new Point(28, 104),
-                Size = new Size(840, 154),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Padding = new Padding(20)
-            };
-
-            _updatesHeader = new Label
+            // Software Updates Card
+            var updatesStack = new StackPanel { Spacing = 10 };
+            _updatesHeader = new TextBlock
             {
                 Text = "Software Updates",
-                Font = new Font("Segoe UI Semibold", 11f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(20, 16)
+                FontSize = 15.5,
+                FontWeight = FontWeight.SemiBold
+            };
+            _updateStatusText = new TextBlock
+            {
+                Text = BuildInitialStatusText(),
+                FontSize = 13.5,
+                TextWrapping = TextWrapping.Wrap
+            };
+            _releaseNotesText = new TextBlock
+            {
+                Text = "Click 'Check for Updates' to check official GitHub Releases for Windows (.exe) and macOS (.app) builds.",
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap
             };
 
-            _updateStatusLabel = new Label
+            var updateBtns = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            _checkUpdatesBtn = new ActionButton("Check for Updates", SvgIcons.UpdateArrows, ActionButtonStyle.PrimaryBlue, 186, 38)
             {
-                Text = BuildInitialLastCheckedText(),
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-                AutoSize = false,
-                Location = new Point(20, 44),
-                Size = new Size(800, 22),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Margin = new Thickness(0, 0, 12, 6)
+            };
+            _checkUpdatesBtn.Clicked += async (_, _) => await RunUpdateCheckAsync(showPopup: false);
+
+            _openReleaseBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 188, 38)
+            {
+                Margin = new Thickness(0, 0, 12, 6)
+            };
+            _openReleaseBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_latestReleaseUrl);
+
+            updateBtns.Children.Add(_checkUpdatesBtn);
+            updateBtns.Children.Add(_openReleaseBtn);
+
+            updatesStack.Children.Add(_updatesHeader);
+            updatesStack.Children.Add(_updateStatusText);
+            updatesStack.Children.Add(_releaseNotesText);
+            updatesStack.Children.Add(updateBtns);
+
+            _updatesCard = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(22, 18),
+                Child = updatesStack
             };
 
-            _releaseNotesLabel = new Label
+            // Info Card
+            _summaryText = new TextBlock
             {
-                Text = "Click 'Check for Updates' to query official GitHub Releases for Makerxm800/SentinelScan.",
-                Font = new Font("Segoe UI", 8.75f, FontStyle.Regular),
-                AutoEllipsis = true,
-                AutoSize = false,
-                Location = new Point(20, 68),
-                Size = new Size(800, 22),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-            };
-
-            _checkUpdatesBtn = new ModernButton
-            {
-                Text = "Check for Updates",
-                Icon = UiIcon.UpdateArrows,
-                Variant = ButtonVariant.PrimaryBlue,
-                Location = new Point(20, 98),
-                Size = new Size(184, 38)
-            };
-            _checkUpdatesBtn.Click += async (_, _) => await RunUpdateCheckAsync(showPopupOnResult: false);
-
-            _openReleaseBtn = new ModernButton
-            {
-                Text = "View GitHub Releases",
-                Variant = ButtonVariant.Surface,
-                Location = new Point(216, 98),
-                Size = new Size(184, 38)
-            };
-            _openReleaseBtn.Click += (_, _) => OpenUrl(_latestReleaseUrl);
-
-            _updatesCard.Controls.Add(_updatesHeader);
-            _updatesCard.Controls.Add(_updateStatusLabel);
-            _updatesCard.Controls.Add(_releaseNotesLabel);
-            _updatesCard.Controls.Add(_checkUpdatesBtn);
-            _updatesCard.Controls.Add(_openReleaseBtn);
-
-            // Capabilities card
-            _infoCard = new Panel
-            {
-                Location = new Point(28, 274),
-                Size = new Size(840, 200),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Padding = new Padding(20)
-            };
-
-            _summaryText = new Label
-            {
-                AutoSize = false,
-                Dock = DockStyle.Fill,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+                FontSize = 13.5,
+                LineHeight = 22,
+                TextWrapping = TextWrapping.Wrap,
                 Text =
-                    "Core Capabilities:\r\n\r\n" +
-                    "  • Heuristic File Scanner — Detects double-extension masquerading, RTLO spoofing, disguised MZ/PE binaries, autorun persistence, loose temp executables, and high-entropy packed binaries.\r\n" +
-                    "  • Quarantine Vault — Isolates flagged files inside reversible byte-armored .qvault containers with SHA-256 verification on restore.\r\n" +
-                    "  • Real-Time Folder Watcher — Monitors user folders via FileSystemWatcher with zero background kernel hooks.\r\n" +
-                    "  • Process, Startup & Firewall Inspectors — Transparent visibility into running processes, logon persistence, and active TCP/UDP sockets.\r\n" +
+                    "Core Capabilities:\n\n" +
+                    "  • Heuristic File Scanner — Detects double-extension masquerading, RTLO spoofing, disguised Windows MZ/PE & macOS Mach-O binaries, autorun persistence, loose temp executables, and high-entropy packed binaries.\n" +
+                    "  • Quarantine Vault — Isolates flagged files inside reversible byte-armored .qvault containers with SHA-256 verification on restore.\n" +
+                    "  • Real-Time Folder Watcher — Monitors user folders via native OS file system events with zero kernel hooks.\n" +
+                    "  • Process, Startup & Firewall Inspectors — Full visibility into running processes, logon persistence, and active TCP/UDP sockets on both Windows and macOS.\n" +
                     "  • Privacy First — Zero telemetry or cloud file uploads. Network is only used when checking GitHub Releases for updates."
             };
-            _infoCard.Controls.Add(_summaryText);
-
-            _disclaimerCard = new Panel
+            _infoCard = new Border
             {
-                Location = new Point(28, 490),
-                Size = new Size(840, 98),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Padding = new Padding(20)
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(22, 18),
+                Child = _summaryText
             };
 
-            _disclaimerText = new Label
+            // Disclaimer Card
+            _disclaimerText = new TextBlock
             {
-                AutoSize = false,
-                Dock = DockStyle.Fill,
-                Font = new Font("Segoe UI", 9.25f, FontStyle.Regular),
+                FontSize = 12.5,
+                LineHeight = 20,
+                TextWrapping = TextWrapping.Wrap,
                 Text =
-                    "Security Note:\r\n" +
-                    "SentinelScan is an open-source, auditable heuristic scanner and system inspection utility. " +
-                    "It does not install kernel drivers or replace OS-level signature engines such as Microsoft Defender — " +
-                    "use it as a transparent, privacy-first companion toolkit."
+                    "Security Note: SentinelScan is an open-source, auditable heuristic scanner and system inspection utility. " +
+                    "It does not install kernel-mode drivers and is designed to work alongside — not replace — your operating system's built-in protection (Microsoft Defender on Windows / XProtect on macOS)."
             };
-            _disclaimerCard.Controls.Add(_disclaimerText);
-
-            _openDataFolderBtn = new ModernButton
+            _disclaimerCard = new Border
             {
-                Text = "Open Local Data Folder",
-                Icon = UiIcon.Folder,
-                Variant = ButtonVariant.Surface,
-                Location = new Point(28, 604),
-                Size = new Size(210, 40)
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(20, 16),
+                Child = _disclaimerText
             };
-            _openDataFolderBtn.Click += (_, _) => OpenUrl(_store.BaseDirectory);
 
-            Controls.Add(_titleLabel);
-            Controls.Add(_versionLabel);
-            Controls.Add(_updatesCard);
-            Controls.Add(_infoCard);
-            Controls.Add(_disclaimerCard);
-            Controls.Add(_openDataFolderBtn);
+            _openDataFolderBtn = new ActionButton("Open Local Data Folder", SvgIcons.Folder, ActionButtonStyle.Surface, 214, 40);
+            _openDataFolderBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_store.BaseDirectory);
 
+            rootStack.Children.Add(headerStack);
+            rootStack.Children.Add(_updatesCard);
+            rootStack.Children.Add(_infoCard);
+            rootStack.Children.Add(_disclaimerCard);
+            rootStack.Children.Add(_openDataFolderBtn);
+
+            Content = new ScrollViewer { Content = rootStack };
             ApplyTheme(ThemeManager.Current);
         }
 
-        private string BuildInitialLastCheckedText()
+        private string BuildInitialStatusText()
         {
             if (_store.Settings.LastUpdateCheckUtc.HasValue)
             {
@@ -194,157 +182,131 @@ namespace SentinelScan.UI.Views
             return $"Installed version: v{UpdateCheckerService.CurrentVersionString}  ·  Not checked yet";
         }
 
-        public async System.Threading.Tasks.Task RunUpdateCheckAsync(bool showPopupOnResult)
+        public async Task RunUpdateCheckAsync(bool showPopup)
         {
-            if (_isChecking)
-            {
-                return;
-            }
+            if (_isChecking) return;
 
             _isChecking = true;
-            _checkUpdatesBtn.Enabled = false;
-            _checkUpdatesBtn.Text = "Checking...";
-            _updateStatusLabel.ForeColor = ThemeManager.Current.TextSecondary;
-            _updateStatusLabel.Text = "Contacting GitHub Releases (Makerxm800/SentinelScan)...";
+            _checkUpdatesBtn.IsActionEnabled = false;
+            _checkUpdatesBtn.LabelText = "Checking...";
+            _updateStatusText.Foreground = ThemeManager.Current.TextSecondaryBrush;
+            _updateStatusText.Text = "Contacting GitHub Releases (Makerxm800/SentinelScan)...";
             StatusMessageChanged?.Invoke(this, "Checking GitHub Releases for updates...");
 
             try
             {
-                UpdateCheckResult result = await _updateChecker.CheckForUpdatesAsync();
-                ApplyUpdateResult(result, showPopupOnResult);
+                UpdateCheckResult res = await _updateChecker.CheckForUpdatesAsync();
+                await ApplyUpdateResultAsync(res, showPopup);
             }
             finally
             {
                 _isChecking = false;
-                _checkUpdatesBtn.Enabled = true;
-                _checkUpdatesBtn.Text = "Check for Updates";
+                _checkUpdatesBtn.IsActionEnabled = true;
+                _checkUpdatesBtn.LabelText = "Check for Updates";
             }
         }
 
-        public void ApplyUpdateResult(UpdateCheckResult result, bool showPopup)
+        public async Task ApplyUpdateResultAsync(UpdateCheckResult res, bool showPopup)
         {
-            if (!string.IsNullOrWhiteSpace(result.ReleaseUrl))
+            if (!string.IsNullOrWhiteSpace(res.ReleaseUrl))
             {
-                _latestReleaseUrl = result.ReleaseUrl;
+                _latestReleaseUrl = res.ReleaseUrl;
             }
 
             ThemePalette p = ThemeManager.Current;
-            _updateStatusLabel.Text = result.Message;
+            _updateStatusText.Text = res.Message;
 
-            switch (result.State)
+            switch (res.State)
             {
                 case UpdateState.UpdateAvailable:
-                    _updateStatusLabel.ForeColor = p.Warning;
-                    _openReleaseBtn.Text = $"Download v{result.LatestVersion}";
-                    _openReleaseBtn.Variant = ButtonVariant.Success;
+                    _updateStatusText.Foreground = p.WarningBrush;
+                    _openReleaseBtn.LabelText = $"Download v{res.LatestVersion}";
+                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Success;
                     break;
 
                 case UpdateState.UpToDate:
                 case UpdateState.AheadOfRelease:
-                    _updateStatusLabel.ForeColor = p.Success;
-                    _openReleaseBtn.Text = "View GitHub Releases";
-                    _openReleaseBtn.Variant = ButtonVariant.Surface;
+                    _updateStatusText.Foreground = p.SuccessBrush;
+                    _openReleaseBtn.LabelText = "View GitHub Releases";
+                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Surface;
                     break;
 
                 case UpdateState.NoReleasePublished:
-                    _updateStatusLabel.ForeColor = p.TextSecondary;
-                    _openReleaseBtn.Text = "View GitHub Releases";
-                    _openReleaseBtn.Variant = ButtonVariant.Surface;
+                    _updateStatusText.Foreground = p.TextSecondaryBrush;
+                    _openReleaseBtn.LabelText = "View GitHub Releases";
+                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Surface;
                     break;
 
                 default:
-                    _updateStatusLabel.ForeColor = p.Danger;
-                    _openReleaseBtn.Text = "View GitHub Releases";
-                    _openReleaseBtn.Variant = ButtonVariant.Surface;
+                    _updateStatusText.Foreground = p.DangerBrush;
+                    _openReleaseBtn.LabelText = "View GitHub Releases";
+                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Surface;
                     break;
             }
 
-            if (!string.IsNullOrWhiteSpace(result.ReleaseNotes))
+            if (!string.IsNullOrWhiteSpace(res.ReleaseNotes))
             {
-                string singleLine = result.ReleaseNotes.Replace("\r", " ").Replace("\n", " ").Trim();
-                _releaseNotesLabel.Text = $"Release notes: {singleLine}";
+                string compact = res.ReleaseNotes.Replace("\r", " ").Replace("\n", " ").Trim();
+                _releaseNotesText.Text = $"Release notes: {compact}";
             }
-            else if (result.PublishedAtUtc.HasValue)
+            else if (res.PublishedAtUtc.HasValue)
             {
-                _releaseNotesLabel.Text = $"Published: {result.PublishedAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {result.ReleaseTitle}";
+                _releaseNotesText.Text = $"Published: {res.PublishedAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {res.ReleaseTitle}";
             }
             else
             {
-                _releaseNotesLabel.Text = BuildInitialLastCheckedText();
+                _releaseNotesText.Text = BuildInitialStatusText();
             }
 
-            StatusMessageChanged?.Invoke(this, result.Message);
+            StatusMessageChanged?.Invoke(this, res.Message);
 
             if (showPopup)
             {
-                if (result.State == UpdateState.UpdateAvailable)
+                if (res.State == UpdateState.UpdateAvailable)
                 {
-                    string notesSnippet = string.IsNullOrWhiteSpace(result.ReleaseNotes)
-                        ? string.Empty
-                        : $"\n\nRelease Notes:\n{(result.ReleaseNotes.Length > 360 ? result.ReleaseNotes.Substring(0, 360) + "..." : result.ReleaseNotes)}";
+                    bool download = await ModalDialog.ShowConfirmAsync(
+                        OwnerWindow,
+                        $"Update Available — v{res.LatestVersion}",
+                        $"{res.Message}\n\nOpen the official release download in your browser now?",
+                        "Download Update");
 
-                    DialogResult openNow = MessageBox.Show(
-                        this,
-                        $"{result.Message}{notesSnippet}\n\nWould you like to open the GitHub Release page in your browser?",
-                        "Update Available — SentinelScan",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Information);
-
-                    if (openNow == DialogResult.Yes)
+                    if (download)
                     {
-                        OpenUrl(_latestReleaseUrl);
+                        PlatformShellHelper.OpenPathOrUrl(_latestReleaseUrl);
                     }
                 }
                 else
                 {
-                    MessageBoxIcon icon = result.State == UpdateState.Error ? MessageBoxIcon.Warning : MessageBoxIcon.Information;
-                    MessageBox.Show(this, result.Message, "Check for Updates — SentinelScan", MessageBoxButtons.OK, icon);
+                    await ModalDialog.ShowInfoAsync(OwnerWindow, "Check for Updates", res.Message);
                 }
             }
         }
 
-        private static void OpenUrl(string urlOrPath)
+        public override void ApplyTheme(ThemePalette p)
         {
-            if (string.IsNullOrWhiteSpace(urlOrPath))
-            {
-                return;
-            }
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _versionBlock.Foreground = p.TextMutedBrush;
 
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = urlOrPath,
-                    UseShellExecute = true
-                });
-            }
-            catch
-            {
-                // Ignore shell launch error
-            }
-        }
-
-        public override void ApplyTheme(ThemePalette palette)
-        {
-            BackColor = palette.BgPrimary;
-            _titleLabel.ForeColor = palette.TextPrimary;
-            _versionLabel.ForeColor = palette.TextMuted;
-
-            _updatesCard.BackColor = palette.Surface;
-            _updatesHeader.ForeColor = palette.TextPrimary;
+            _updatesCard.Background = p.SurfaceBrush;
+            _updatesCard.BorderBrush = p.BorderBrush;
+            _updatesHeader.Foreground = p.TextPrimaryBrush;
             if (!_isChecking)
             {
-                _updateStatusLabel.ForeColor = palette.TextSecondary;
+                _updateStatusText.Foreground = p.TextSecondaryBrush;
             }
-            _releaseNotesLabel.ForeColor = palette.TextMuted;
+            _releaseNotesText.Foreground = p.TextMutedBrush;
 
-            _infoCard.BackColor = palette.Surface;
-            _summaryText.ForeColor = palette.TextSecondary;
+            _infoCard.Background = p.SurfaceBrush;
+            _infoCard.BorderBrush = p.BorderBrush;
+            _summaryText.Foreground = p.TextSecondaryBrush;
 
-            _disclaimerCard.BackColor = palette.SurfaceAlt;
-            _disclaimerText.ForeColor = palette.Warning;
+            _disclaimerCard.Background = p.SurfaceAltBrush;
+            _disclaimerCard.BorderBrush = p.BorderBrush;
+            _disclaimerText.Foreground = p.WarningBrush;
 
-            Invalidate(true);
+            _checkUpdatesBtn.RefreshColors();
+            _openReleaseBtn.RefreshColors();
+            _openDataFolderBtn.RefreshColors();
         }
     }
 }
