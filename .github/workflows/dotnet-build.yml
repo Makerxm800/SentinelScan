@@ -22,13 +22,14 @@ jobs:
   build-windows:
     name: Windows Standalone .exe (.NET 10)
     runs-on: windows-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
 
@@ -62,35 +63,49 @@ jobs:
           Copy-Item publish/win-arm64/SentinelScan.exe release-assets/SentinelScan-win-arm64.exe
 
       - name: Upload Windows .exe Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-binaries
           path: release-assets/*.exe
 
   build-macos:
     name: macOS Native .app Bundle (.NET 10)
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
 
-      - name: Build & Bundle macOS Apple Silicon (arm64) & Intel (x64) .app
+      - name: Install Apple Ad-Hoc Signer (rcodesign)
+        shell: bash
+        run: |
+          set -euo pipefail
+          RCODESIGN_VER="0.29.0"
+          ARCHIVE="apple-codesign-${RCODESIGN_VER}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${RCODESIGN_VER}/${ARCHIVE}" -o "/tmp/${ARCHIVE}"
+          tar -xzf "/tmp/${ARCHIVE}" -C /tmp
+          sudo install -m 0755 "/tmp/apple-codesign-${RCODESIGN_VER}-x86_64-unknown-linux-musl/rcodesign" /usr/local/bin/rcodesign
+          rcodesign --version
+
+      - name: Cross-Build, Sign & Bundle macOS Apple Silicon (arm64) & Intel (x64) .app
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets
+          APP_VER="$(jq -r '.version' version.json)"
 
           package_mac_app() {
             local RID="$1"
             local OUT_ZIP="$2"
             local PUB_DIR="publish/${RID}"
-            local APP_DIR="bundle/${RID}/SentinelScan.app"
+            local BUNDLE_ROOT="bundle/${RID}"
+            local APP_DIR="${BUNDLE_ROOT}/SentinelScan.app"
 
             dotnet publish src/SentinelScan/SentinelScan.csproj \
               -c Release \
@@ -102,46 +117,45 @@ jobs:
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp -R "${PUB_DIR}/." "${APP_DIR}/Contents/MacOS/"
             cp "src/SentinelScan/Assets/SentinelScan.icns" "${APP_DIR}/Contents/Resources/SentinelScan.icns"
-            chmod +x "${APP_DIR}/Contents/MacOS/SentinelScan"
+            chmod 0755 "${APP_DIR}/Contents/MacOS/SentinelScan"
 
-            cat > "${APP_DIR}/Contents/Info.plist" << 'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key>
-            <string>SentinelScan</string>
-            <key>CFBundleDisplayName</key>
-            <string>SentinelScan</string>
-            <key>CFBundleIdentifier</key>
-            <string>io.sentinelscan.desktop</string>
-            <key>CFBundleVersion</key>
-            <string>6.3.0</string>
-            <key>CFBundleShortVersionString</key>
-            <string>6.3.0</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleExecutable</key>
-            <string>SentinelScan</string>
-            <key>CFBundleIconFile</key>
-            <string>SentinelScan</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>12.0</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-          </dict>
-          </plist>
-          PLIST
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0">' \
+              '<dict>' \
+              '  <key>CFBundleName</key>' \
+              '  <string>SentinelScan</string>' \
+              '  <key>CFBundleDisplayName</key>' \
+              '  <string>SentinelScan</string>' \
+              '  <key>CFBundleIdentifier</key>' \
+              '  <string>io.sentinelscan.desktop</string>' \
+              '  <key>CFBundleVersion</key>' \
+              "  <string>${APP_VER}</string>" \
+              '  <key>CFBundleShortVersionString</key>' \
+              "  <string>${APP_VER}</string>" \
+              '  <key>CFBundlePackageType</key>' \
+              '  <string>APPL</string>' \
+              '  <key>CFBundleExecutable</key>' \
+              '  <string>SentinelScan</string>' \
+              '  <key>CFBundleIconFile</key>' \
+              '  <string>SentinelScan</string>' \
+              '  <key>LSMinimumSystemVersion</key>' \
+              '  <string>12.0</string>' \
+              '  <key>NSHighResolutionCapable</key>' \
+              '  <true/>' \
+              '</dict>' \
+              '</plist>' > "${APP_DIR}/Contents/Info.plist"
 
-            codesign --force --deep --sign - "${APP_DIR}"
-            ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "release-assets/${OUT_ZIP}"
+            rcodesign sign "${APP_DIR}"
+            (cd "${BUNDLE_ROOT}" && zip -r -y -q "${GITHUB_WORKSPACE}/release-assets/${OUT_ZIP}" SentinelScan.app)
           }
 
           package_mac_app "osx-arm64" "SentinelScan-macos-arm64.zip"
           package_mac_app "osx-x64" "SentinelScan-macos-x64.zip"
 
       - name: Upload macOS .app Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-binaries
           path: release-assets/*.zip
@@ -151,16 +165,17 @@ jobs:
     needs: [ build-windows, build-macos ]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Download Windows Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-binaries
           path: dist-upload
 
       - name: Download macOS Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: macos-binaries
           path: dist-upload
