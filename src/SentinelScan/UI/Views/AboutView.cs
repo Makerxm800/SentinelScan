@@ -33,25 +33,24 @@ namespace SentinelScan.UI.Views
         private readonly TextBlock _disclaimerText;
 
         private readonly ActionButton _openDataFolderBtn;
-
         private string _latestReleaseUrl = UpdateCheckerService.ReleasesPageUrl;
-        private bool _isChecking;
 
         public event EventHandler<string>? StatusMessageChanged;
+        public event EventHandler? OpenUpdateOverlayRequested;
 
         public AboutView(AppDataStore store, UpdateCheckerService updateChecker)
         {
             _store = store;
             _updateChecker = updateChecker;
 
-            string osLabel = OperatingSystem.IsMacOS() ? "macOS Native (.app)" : "Windows Native (.exe)";
+            string osLabel = OperatingSystem.IsMacOS() ? "macOS Standalone App" : "Windows Standalone App";
 
             var rootStack = new StackPanel
             {
                 Margin = new Thickness(30, 22, 30, 28),
                 Spacing = 18,
-                MaxWidth = 900,
-                HorizontalAlignment = HorizontalAlignment.Left
+                MaxWidth = 920,
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
 
             var headerStack = new StackPanel { Spacing = 4 };
@@ -63,7 +62,7 @@ namespace SentinelScan.UI.Views
             };
             _versionBlock = new TextBlock
             {
-                Text = $"Version {UpdateCheckerService.CurrentVersionString}  ·  Offline Heuristic Security Suite  ·  .NET 10 · {osLabel}",
+                Text = $"Version {UpdateCheckerService.CurrentVersionString}  ·  Desktop File & Web Security Suite  ·  {osLabel}",
                 FontSize = 13
             };
             headerStack.Children.Add(_titleBlock);
@@ -85,19 +84,19 @@ namespace SentinelScan.UI.Views
             };
             _releaseNotesText = new TextBlock
             {
-                Text = "Click 'Check for Updates' to check official GitHub Releases for Windows (.exe) and macOS (.app) builds.",
+                Text = "Check for updates and install newer standalone releases automatically right inside SentinelScan.",
                 FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap
             };
 
             var updateBtns = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-            _checkUpdatesBtn = new ActionButton("Check for Updates", SvgIcons.UpdateArrows, ActionButtonStyle.PrimaryBlue, 186, 38)
+            _checkUpdatesBtn = new ActionButton("Check & Install Updates", SvgIcons.UpdateArrows, ActionButtonStyle.PrimaryBlue, 206, 38)
             {
                 Margin = new Thickness(0, 0, 12, 6)
             };
-            _checkUpdatesBtn.Clicked += async (_, _) => await RunUpdateCheckAsync(showPopup: false);
+            _checkUpdatesBtn.Clicked += (_, _) => OpenUpdateOverlayRequested?.Invoke(this, EventArgs.Empty);
 
-            _openReleaseBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 188, 38)
+            _openReleaseBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 184, 38)
             {
                 Margin = new Thickness(0, 0, 12, 6)
             };
@@ -119,19 +118,18 @@ namespace SentinelScan.UI.Views
                 Child = updatesStack
             };
 
-            // Info Card
             _summaryText = new TextBlock
             {
                 FontSize = 13.5,
                 LineHeight = 22,
                 TextWrapping = TextWrapping.Wrap,
                 Text =
-                    "Core Capabilities:\n\n" +
-                    "  • Heuristic File Scanner — Detects double-extension masquerading, RTLO spoofing, disguised Windows MZ/PE & macOS Mach-O binaries, autorun persistence, loose temp executables, and high-entropy packed binaries.\n" +
-                    "  • Quarantine Vault — Isolates flagged files inside reversible byte-armored .qvault containers with SHA-256 verification on restore.\n" +
-                    "  • Real-Time Folder Watcher — Monitors user folders via native OS file system events with zero kernel hooks.\n" +
-                    "  • Process, Startup & Firewall Inspectors — Full visibility into running processes, logon persistence, and active TCP/UDP sockets on both Windows and macOS.\n" +
-                    "  • Privacy First — Zero telemetry or cloud file uploads. Network is only used when checking GitHub Releases for updates."
+                    "Core Protection Modules:\n\n" +
+                    "  • Heuristic File Scanner — Verifies executable headers, disguised double extensions, persistence vectors, and obfuscated binaries with full per-file status.\n" +
+                    "  • Live Web & IP Shield — Monitors active outbound IP & domain connections, inspects website SSL/TLS certificates & phishing redirects, and blocks malicious hosts.\n" +
+                    "  • Real-Time Folder Shield & Quarantine Vault — Watches live downloads and isolates threats inside encrypted .qvault storage.\n" +
+                    "  • Process, Startup, Firewall & Shredder Tools — Complete visibility into running binaries, logon items, active sockets, and secure multi-pass file wiping.\n" +
+                    "  • Privacy First — Zero telemetry or cloud file uploads."
             };
             _infoCard = new Border
             {
@@ -141,15 +139,13 @@ namespace SentinelScan.UI.Views
                 Child = _summaryText
             };
 
-            // Disclaimer Card
             _disclaimerText = new TextBlock
             {
                 FontSize = 12.5,
                 LineHeight = 20,
                 TextWrapping = TextWrapping.Wrap,
                 Text =
-                    "Security Note: SentinelScan is an open-source, auditable heuristic scanner and system inspection utility. " +
-                    "It does not install kernel-mode drivers and is designed to work alongside — not replace — your operating system's built-in protection (Microsoft Defender on Windows / XProtect on macOS)."
+                    "Security Note: SentinelScan is an auditable desktop security and network inspection suite designed to work alongside your operating system's built-in protection (Microsoft Defender on Windows / XProtect on macOS)."
             };
             _disclaimerCard = new Border
             {
@@ -159,7 +155,7 @@ namespace SentinelScan.UI.Views
                 Child = _disclaimerText
             };
 
-            _openDataFolderBtn = new ActionButton("Open Local Data Folder", SvgIcons.Folder, ActionButtonStyle.Surface, 214, 40);
+            _openDataFolderBtn = new ActionButton("Open Local Data Folder", SvgIcons.Folder, ActionButtonStyle.Surface, 206, 40);
             _openDataFolderBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_store.BaseDirectory);
 
             rootStack.Children.Add(headerStack);
@@ -179,34 +175,10 @@ namespace SentinelScan.UI.Views
                 DateTime local = _store.Settings.LastUpdateCheckUtc.Value.ToLocalTime();
                 return $"Installed version: v{UpdateCheckerService.CurrentVersionString}  ·  Last checked: {local:yyyy-MM-dd HH:mm}";
             }
-            return $"Installed version: v{UpdateCheckerService.CurrentVersionString}  ·  Not checked yet";
+            return $"Installed version: v{UpdateCheckerService.CurrentVersionString}";
         }
 
-        public async Task RunUpdateCheckAsync(bool showPopup)
-        {
-            if (_isChecking) return;
-
-            _isChecking = true;
-            _checkUpdatesBtn.IsActionEnabled = false;
-            _checkUpdatesBtn.LabelText = "Checking...";
-            _updateStatusText.Foreground = ThemeManager.Current.TextSecondaryBrush;
-            _updateStatusText.Text = "Contacting GitHub Releases (Makerxm800/SentinelScan)...";
-            StatusMessageChanged?.Invoke(this, "Checking GitHub Releases for updates...");
-
-            try
-            {
-                UpdateCheckResult res = await _updateChecker.CheckForUpdatesAsync();
-                await ApplyUpdateResultAsync(res, showPopup);
-            }
-            finally
-            {
-                _isChecking = false;
-                _checkUpdatesBtn.IsActionEnabled = true;
-                _checkUpdatesBtn.LabelText = "Check for Updates";
-            }
-        }
-
-        public async Task ApplyUpdateResultAsync(UpdateCheckResult res, bool showPopup)
+        public Task ApplyUpdateResultAsync(UpdateCheckResult res)
         {
             if (!string.IsNullOrWhiteSpace(res.ReleaseUrl))
             {
@@ -215,71 +187,22 @@ namespace SentinelScan.UI.Views
 
             ThemePalette p = ThemeManager.Current;
             _updateStatusText.Text = res.Message;
-
-            switch (res.State)
+            _updateStatusText.Foreground = res.State switch
             {
-                case UpdateState.UpdateAvailable:
-                    _updateStatusText.Foreground = p.WarningBrush;
-                    _openReleaseBtn.LabelText = $"Download v{res.LatestVersion}";
-                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Success;
-                    break;
-
-                case UpdateState.UpToDate:
-                case UpdateState.AheadOfRelease:
-                    _updateStatusText.Foreground = p.SuccessBrush;
-                    _openReleaseBtn.LabelText = "View GitHub Releases";
-                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Surface;
-                    break;
-
-                case UpdateState.NoReleasePublished:
-                    _updateStatusText.Foreground = p.TextSecondaryBrush;
-                    _openReleaseBtn.LabelText = "View GitHub Releases";
-                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Surface;
-                    break;
-
-                default:
-                    _updateStatusText.Foreground = p.DangerBrush;
-                    _openReleaseBtn.LabelText = "View GitHub Releases";
-                    _openReleaseBtn.ButtonStyle = ActionButtonStyle.Surface;
-                    break;
-            }
+                UpdateState.UpdateAvailable => p.WarningBrush,
+                UpdateState.UpToDate or UpdateState.AheadOfRelease => p.SuccessBrush,
+                UpdateState.Error => p.DangerBrush,
+                _ => p.TextSecondaryBrush
+            };
 
             if (!string.IsNullOrWhiteSpace(res.ReleaseNotes))
             {
                 string compact = res.ReleaseNotes.Replace("\r", " ").Replace("\n", " ").Trim();
-                _releaseNotesText.Text = $"Release notes: {compact}";
-            }
-            else if (res.PublishedAtUtc.HasValue)
-            {
-                _releaseNotesText.Text = $"Published: {res.PublishedAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {res.ReleaseTitle}";
-            }
-            else
-            {
-                _releaseNotesText.Text = BuildInitialStatusText();
+                _releaseNotesText.Text = compact;
             }
 
             StatusMessageChanged?.Invoke(this, res.Message);
-
-            if (showPopup)
-            {
-                if (res.State == UpdateState.UpdateAvailable)
-                {
-                    bool download = await ModalDialog.ShowConfirmAsync(
-                        OwnerWindow,
-                        $"Update Available — v{res.LatestVersion}",
-                        $"{res.Message}\n\nOpen the official release download in your browser now?",
-                        "Download Update");
-
-                    if (download)
-                    {
-                        PlatformShellHelper.OpenPathOrUrl(_latestReleaseUrl);
-                    }
-                }
-                else
-                {
-                    await ModalDialog.ShowInfoAsync(OwnerWindow, "Check for Updates", res.Message);
-                }
-            }
+            return Task.CompletedTask;
         }
 
         public override void ApplyTheme(ThemePalette p)
@@ -290,10 +213,7 @@ namespace SentinelScan.UI.Views
             _updatesCard.Background = p.SurfaceBrush;
             _updatesCard.BorderBrush = p.BorderBrush;
             _updatesHeader.Foreground = p.TextPrimaryBrush;
-            if (!_isChecking)
-            {
-                _updateStatusText.Foreground = p.TextSecondaryBrush;
-            }
+            _updateStatusText.Foreground = p.TextSecondaryBrush;
             _releaseNotesText.Foreground = p.TextMutedBrush;
 
             _infoCard.Background = p.SurfaceBrush;

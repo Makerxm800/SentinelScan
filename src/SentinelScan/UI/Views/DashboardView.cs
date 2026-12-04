@@ -37,6 +37,7 @@ namespace SentinelScan.UI.Views
         private readonly List<DriveCardWidget> _driveCards = new List<DriveCardWidget>();
 
         private readonly TextBlock _shortcutsHeader;
+        private readonly ActionButton _webShieldBtn;
         private readonly ActionButton _realtimeBtn;
         private readonly ActionButton _quarantineBtn;
         private readonly ActionButton _toolsBtn;
@@ -74,16 +75,16 @@ namespace SentinelScan.UI.Views
             headerStack.Children.Add(_titleBlock);
             headerStack.Children.Add(_subtitleBlock);
 
-            // 4 Stat cards row
-            var statsWrap = new WrapPanel
+            // 4 Responsive Stat cards row
+            var statsWrap = new Avalonia.Controls.Primitives.UniformGrid
             {
-                Orientation = Orientation.Horizontal
+                Columns = 4
             };
 
-            _filesScannedCard = new StatCardWidget("Files scanned", "0", StatStripeKind.Blue) { Margin = new Thickness(0, 0, 14, 10) };
-            _findingsCard = new StatCardWidget("Findings", "0", StatStripeKind.Amber) { Margin = new Thickness(0, 0, 14, 10) };
-            _criticalCard = new StatCardWidget("Critical", "0", StatStripeKind.Red) { Margin = new Thickness(0, 0, 14, 10) };
-            _quarantinedCard = new StatCardWidget("Quarantined", "0", StatStripeKind.Green) { Margin = new Thickness(0, 0, 14, 10) };
+            _filesScannedCard = new StatCardWidget("Files scanned", "0", StatStripeKind.Blue) { Margin = new Thickness(0, 0, 10, 6) };
+            _findingsCard = new StatCardWidget("Findings", "0", StatStripeKind.Amber) { Margin = new Thickness(4, 0, 6, 6) };
+            _criticalCard = new StatCardWidget("Critical", "0", StatStripeKind.Red) { Margin = new Thickness(6, 0, 4, 6) };
+            _quarantinedCard = new StatCardWidget("Quarantined", "0", StatStripeKind.Green) { Margin = new Thickness(10, 0, 0, 6) };
 
             statsWrap.Children.Add(_filesScannedCard);
             statsWrap.Children.Add(_findingsCard);
@@ -146,30 +147,37 @@ namespace SentinelScan.UI.Views
             };
 
             var shortcutsRow = new WrapPanel { Orientation = Orientation.Horizontal };
-            _realtimeBtn = new ActionButton("Real-time", SvgIcons.Realtime, ActionButtonStyle.Surface, 162, 40, 8)
+            _webShieldBtn = new ActionButton("Web Shield", SvgIcons.Globe, ActionButtonStyle.Surface, 152, 40, 8)
+            {
+                Margin = new Thickness(0, 0, 12, 8)
+            };
+            _webShieldBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "WebShield");
+
+            _realtimeBtn = new ActionButton("Real-time", SvgIcons.Realtime, ActionButtonStyle.Surface, 152, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
             _realtimeBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Realtime");
 
-            _quarantineBtn = new ActionButton("Quarantine", SvgIcons.Quarantine, ActionButtonStyle.Surface, 162, 40, 8)
+            _quarantineBtn = new ActionButton("Quarantine", SvgIcons.Quarantine, ActionButtonStyle.Surface, 156, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
             _quarantineBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Quarantine");
 
-            _toolsBtn = new ActionButton("Tools", SvgIcons.Tools, ActionButtonStyle.Surface, 152, 40, 8)
+            _toolsBtn = new ActionButton("Shredder", SvgIcons.Shredder, ActionButtonStyle.Surface, 148, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
             _toolsBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Shredder");
 
-            _updatesBtn = new ActionButton("Check Updates", SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 174, 40, 8)
+            _updatesBtn = new ActionButton("Check Updates", SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 168, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
             _updatesBtn.Clicked += (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty);
 
+            shortcutsRow.Children.Add(_webShieldBtn);
             shortcutsRow.Children.Add(_realtimeBtn);
             shortcutsRow.Children.Add(_quarantineBtn);
             shortcutsRow.Children.Add(_toolsBtn);
@@ -323,6 +331,7 @@ namespace SentinelScan.UI.Views
                 card.ApplyTheme(p);
             }
 
+            _webShieldBtn.RefreshColors();
             _realtimeBtn.RefreshColors();
             _quarantineBtn.RefreshColors();
             _toolsBtn.RefreshColors();

@@ -76,7 +76,7 @@ namespace SentinelScan.UI.Views
                 StatusMessageChanged?.Invoke(this, "All built-in protection rules enabled.");
             };
 
-            _hashCalcBtn = new ActionButton("Inspect File SHA-256 & Entropy...", SvgIcons.Scan, ActionButtonStyle.Surface, 232, 38) { Margin = new Thickness(0, 0, 10, 8) };
+            _hashCalcBtn = new ActionButton("Inspect File SHA-256...", SvgIcons.Scan, ActionButtonStyle.Surface, 206, 38) { Margin = new Thickness(0, 0, 10, 8) };
             _hashCalcBtn.Clicked += async (_, _) => await ComputeFileHashAsync();
 
             _importBtn = new ActionButton("Import Pack...", SvgIcons.Folder, ActionButtonStyle.Surface, 140, 38) { Margin = new Thickness(0, 0, 10, 8) };
@@ -227,7 +227,7 @@ namespace SentinelScan.UI.Views
 
             IReadOnlyList<IStorageFile> picked = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Select a file to compute SHA-256 & Shannon entropy",
+                Title = "Select a file to compute SHA-256 fingerprint",
                 AllowMultiple = false
             });
 
@@ -238,7 +238,6 @@ namespace SentinelScan.UI.Views
             try
             {
                 string sha = DefinitionsService.ComputeFileSha256(path);
-                double ent = HeuristicScannerService.CalculateFileEntropy(path);
                 _sha256Box.Text = sha;
                 if (string.IsNullOrWhiteSpace(_labelBox.Text))
                 {
@@ -253,7 +252,7 @@ namespace SentinelScan.UI.Views
                 await ModalDialog.ShowInfoAsync(
                     OwnerWindow,
                     "File Fingerprint Computed",
-                    $"File: {Path.GetFileName(path)}\nPath: {path}\nSHA-256: {sha}\nShannon Entropy: {ent:F2} / 8.00\n\n(SHA-256 copied to clipboard.)");
+                    $"File: {Path.GetFileName(path)}\nPath: {path}\nSHA-256: {sha}\n\n(SHA-256 copied to clipboard.)");
             }
             catch (Exception ex)
             {
