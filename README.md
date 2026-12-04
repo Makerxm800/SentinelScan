@@ -63,6 +63,11 @@ cd SentinelScan
 dotnet run --project src/SentinelScan/SentinelScan.csproj -c Release
 ```
 
+### Automated Standalone Packaging (`.github/workflows/dotnet-build.yml`)
+- **Windows (`windows-latest`):** Publishes compressed self-contained single-file `.exe` binaries (`win-x64` & `win-arm64`) with embedded multi-resolution `SentinelScan.ico` resources.
+- **macOS (`ubuntu-latest` zero-queue cross-build):** Cross-publishes `osx-arm64` & `osx-x64` `.NET 10` bundles, packages `SentinelScan.app` (`Info.plist` + `SentinelScan.icns`), and recursively ad-hoc signs each `.app` bundle via `rcodesign`.
+- **GitHub Releases (`v*` tags):** Automatically generates `SHA256SUMS.txt` and attaches all 4 standalone desktop binaries to the tagged GitHub Release.
+
 ---
 
 ## 🔐 Privacy & Security Note
