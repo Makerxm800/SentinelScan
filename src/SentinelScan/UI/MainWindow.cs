@@ -97,7 +97,7 @@ namespace SentinelScan.UI
             MinWidth = 1000;
             MinHeight = 650;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            AppIconLoader.ApplyWindowIcon(this);
+            Icon = AppIconLoader.GetWindowIcon();
 
             var shellGrid = new Grid
             {

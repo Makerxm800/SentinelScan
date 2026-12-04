@@ -722,7 +722,7 @@ namespace SentinelScan.UI.Views
                 $"Block {(blockIp ? "IP Address" : "Domain")}",
                 $"Block outbound traffic to '{target}'?\n\nSentinelScan will add this target to Web Shield and apply an OS network block rule.",
                 "Block Now",
-                dangerConfirm: true);
+                isDanger: true);
 
             if (!confirm) return;
 

@@ -171,10 +171,10 @@ namespace SentinelScan.UI.Controls
             string title,
             string message,
             string confirmLabel = "Confirm",
-            bool dangerConfirm = false)
+            bool isDanger = false)
         {
             return ShowCustomOverlayAsync<bool>(
-                close => BuildStandardCard(title, message, confirmLabel, "Cancel", dangerConfirm, close),
+                close => BuildStandardCard(title, message, confirmLabel, "Cancel", isDanger, close),
                 cancelDefault: false,
                 closeOnBackdropClick: false);
         }
