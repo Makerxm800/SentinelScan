@@ -1,7 +1,7 @@
 {
-  "version": "6.3.0",
-  "tag": "v6.3.0",
-  "releasedUtc": "2026-12-04T17:00:00Z",
-  "releaseUrl": "https://github.com/Makerxm800/SentinelScan/releases/latest",
-  "notes": "SentinelScan v6.3.0 — Real native app icon (.ico & .icns), smooth GPU button/card/view animations, modal Settings popup with smart antivirus toggles, visual layout switcher popup, and redesigned 3-tab Scanned Files & Forensic Risk Inspector."
+  "version": "6.4.0",
+  "tag": "v6.4.0",
+  "releasedUtc": "2026-12-04T17:45:00Z",
+  "releaseUrl": "https://github.com/Makerxm800/SentinelScan/releases/tag/v6.4.0",
+  "notes": "SentinelScan v6.4.0 adds live Web Shield & IP Threat Protection, true in-app automatic self-updating, unified single-window in-app modal overlays (zero second taskbar windows), clean header layout, anti-misclick press-drag cancel on all buttons, and responsive UI scaling."
 }

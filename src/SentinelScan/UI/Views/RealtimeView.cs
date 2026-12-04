@@ -254,10 +254,10 @@ namespace SentinelScan.UI.Views
             tabsGrid.Children.Add(_clearLogBtn);
             Grid.SetRow(tabsGrid, 3);
 
-            // Row 4: Split Table + Event Details Card
+            // Row 4: Split Table + Event Details Card (Responsive Proportional Scaling)
             var splitGrid = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("*,14,344")
+                ColumnDefinitions = new ColumnDefinitions("2.2*,14,1*")
             };
 
             _eventsTable = new ModernTableWidget(
@@ -302,8 +302,8 @@ namespace SentinelScan.UI.Views
             _detailPathVal = new TextBlock { Text = "—", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, LineHeight = 16 };
             _detailReasonVal = new TextBlock { Text = "—", FontSize = 12, TextWrapping = TextWrapping.Wrap, LineHeight = 17 };
 
-            var btnRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,*"), Margin = new Thickness(0, 6, 0, 0) };
-            _revealBtn = new ActionButton("Reveal File", SvgIcons.Folder, ActionButtonStyle.Surface, double.NaN, 34, 8) { IsActionEnabled = false };
+            var btnWrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            _revealBtn = new ActionButton("Open Folder", SvgIcons.Folder, ActionButtonStyle.Surface, 0, 34, 8) { IsActionEnabled = false, Margin = new Thickness(0, 0, 8, 6) };
             _revealBtn.Clicked += (_, _) =>
             {
                 if (_selectedEvent != null && File.Exists(_selectedEvent.FilePath))
@@ -311,37 +311,36 @@ namespace SentinelScan.UI.Views
                     PlatformShellHelper.RevealFile(_selectedEvent.FilePath);
                 }
             };
-            Grid.SetColumn(_revealBtn, 0);
 
-            _quarantineBtn = new ActionButton("Quarantine", SvgIcons.Quarantine, ActionButtonStyle.PrimaryBlue, double.NaN, 34, 8) { IsActionEnabled = false };
+            _quarantineBtn = new ActionButton("Quarantine", SvgIcons.Quarantine, ActionButtonStyle.PrimaryBlue, 0, 34, 8) { IsActionEnabled = false, Margin = new Thickness(0, 0, 8, 6) };
             _quarantineBtn.Clicked += async (_, _) => await QuarantineSelectedEventAsync();
-            Grid.SetColumn(_quarantineBtn, 2);
-            btnRow.Children.Add(_revealBtn);
-            btnRow.Children.Add(_quarantineBtn);
+            btnWrap.Children.Add(_revealBtn);
+            btnWrap.Children.Add(_quarantineBtn);
 
             var detailStack = new StackPanel
             {
                 Spacing = 10,
+                Margin = new Thickness(15, 14, 21, 14),
                 Children =
                 {
                     _detailBanner,
                     MakeCap("WHAT SHIELD DID WITH FILE"),
                     _detailActionVal,
-                    MakeCap("FORMAT · SIZE · ENTROPY"),
+                    MakeCap("FORMAT & FILE SIZE"),
                     _detailMetaVal,
                     MakeCap("FULL FILE PATH"),
                     _detailPathVal,
                     MakeCap("INSPECTION RESULT"),
                     _detailReasonVal,
-                    btnRow
+                    btnWrap
                 }
             };
 
             _detailCard = new Border
             {
+                MinWidth = 310,
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(14),
                 Child = new ScrollViewer
                 {
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -577,7 +576,7 @@ namespace SentinelScan.UI.Views
                 _detailActionVal.Text = "Real-time inspections are read-only unless Auto-Quarantine Critical is enabled.";
                 _detailMetaVal.Text = "—";
                 _detailPathVal.Text = "—";
-                _detailReasonVal.Text = "Select an event from the live log to view its binary format, file size, entropy, and heuristic check summary.";
+                _detailReasonVal.Text = "Select an event from the live log to view its binary format, file size, and check summary.";
                 _revealBtn.IsActionEnabled = false;
                 _quarantineBtn.IsActionEnabled = false;
                 return;
@@ -592,7 +591,7 @@ namespace SentinelScan.UI.Views
             _detailSub.Text = $"{evt.EventType} at {evt.TimestampLocal:HH:mm:ss} · {evt.RuleName}";
 
             _detailActionVal.Text = evt.ActionTaken;
-            _detailMetaVal.Text = $"{evt.FileCategory} ({evt.BinaryFormat}) · {InspectedFileRecord.FormatBytes(evt.FileSizeBytes)} · Entropy {evt.Entropy:F2}/8.00";
+            _detailMetaVal.Text = $"{evt.FileCategory} ({evt.BinaryFormat}) · {InspectedFileRecord.FormatBytes(evt.FileSizeBytes)}";
             _detailPathVal.Text = evt.FilePath;
             _detailReasonVal.Text = string.IsNullOrEmpty(evt.Sha256)
                 ? evt.Detail

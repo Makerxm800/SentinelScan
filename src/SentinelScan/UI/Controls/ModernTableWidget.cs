@@ -258,23 +258,14 @@ namespace SentinelScan.UI.Controls
 
             var entry = new RowEntry(rowBorder, tag, cellBlocks);
 
-            rowBorder.PointerEntered += (_, _) =>
-            {
-                entry.IsHovered = true;
-                RefreshRowBackground(entry);
-            };
-            rowBorder.PointerExited += (_, _) =>
-            {
-                entry.IsHovered = false;
-                RefreshRowBackground(entry);
-            };
-            rowBorder.PointerPressed += (_, e) =>
-            {
-                if (e.GetCurrentPoint(rowBorder).Properties.IsLeftButtonPressed)
+            UiSafeClick.Attach(
+                rowBorder,
+                (hovered, _) =>
                 {
-                    SelectRow(entry);
-                }
-            };
+                    entry.IsHovered = hovered;
+                    RefreshRowBackground(entry);
+                },
+                _ => SelectRow(entry));
 
             if (insertAtTop)
             {

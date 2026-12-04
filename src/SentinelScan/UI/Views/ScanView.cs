@@ -88,10 +88,6 @@ namespace SentinelScan.UI.Views
         private readonly TextBlock _inspReasonTitle;
         private readonly TextBlock _inspReasonBody;
 
-        private readonly TextBlock _inspEntropyLabel;
-        private readonly Border _inspEntropyTrack;
-        private readonly Border _inspEntropyFill;
-
         private readonly Border _inspHashBox;
         private readonly TextBlock _inspShaText;
         private readonly ActionButton _copyHashBtn;
@@ -142,8 +138,9 @@ namespace SentinelScan.UI.Views
             };
             _subtitleBlock = new TextBlock
             {
-                Text = "Offline PE & Mach-O header verification, Shannon byte entropy analysis, extension spoofing checks, and full per-file audit trail.",
-                FontSize = 12.5
+                Text = "Offline executable header verification, disguised extension checks, signature matching, and per-file handling status.",
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap
             };
             headerStack.Children.Add(_titleBlock);
             headerStack.Children.Add(_subtitleBlock);
@@ -278,10 +275,10 @@ namespace SentinelScan.UI.Views
             tabsBarGrid.Children.Add(_exportBtn);
             Grid.SetRow(tabsBarGrid, 3);
 
-            // Row 4: Split Master–Detail Workspace (Scanned Files List + Forensic Details Inspector)
+            // Row 4: Split Master–Detail Workspace (Responsive Proportional Scaling)
             var workspaceGrid = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("*,14,366")
+                ColumnDefinitions = new ColumnDefinitions("2.2*,14,1*")
             };
 
             // Left: Custom Rich Scanned Files List
@@ -441,20 +438,8 @@ namespace SentinelScan.UI.Views
                 }
             };
 
-            // Full File Path Box + Copy / Reveal buttons
-            var pathHeaderRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
-            pathHeaderRow.Children.Add(MakeMetaCaption("FULL FILE PATH"));
-
-            _copyPathBtn = new ActionButton("Copy", SvgIcons.Copy, ActionButtonStyle.Surface, 68, 26, 6) { Margin = new Thickness(0, 0, 6, 0) };
-            _copyPathBtn.Clicked += async (_, _) => await CopySelectedPathAsync();
-            Grid.SetColumn(_copyPathBtn, 1);
-
-            _revealFileBtn = new ActionButton("Folder", SvgIcons.Folder, ActionButtonStyle.Surface, 74, 26, 6);
-            _revealFileBtn.Clicked += (_, _) => RevealSelected();
-            Grid.SetColumn(_revealFileBtn, 2);
-
-            pathHeaderRow.Children.Add(_copyPathBtn);
-            pathHeaderRow.Children.Add(_revealFileBtn);
+            // Full File Path Box + Clean Non-Clipping Action Buttons
+            var pathCaption = MakeMetaCaption("FULL FILE PATH");
 
             _inspFullPathText = new TextBlock
             {
@@ -471,40 +456,28 @@ namespace SentinelScan.UI.Views
                 Child = _inspFullPathText
             };
 
+            var pathBtnsWrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, -2, 0, 2) };
+            _copyPathBtn = new ActionButton("Copy Path", SvgIcons.Copy, ActionButtonStyle.Surface, 0, 30, 6) { Margin = new Thickness(0, 0, 8, 6) };
+            _copyPathBtn.Clicked += async (_, _) => await CopySelectedPathAsync();
+
+            _revealFileBtn = new ActionButton("Open Folder", SvgIcons.Folder, ActionButtonStyle.Surface, 0, 30, 6) { Margin = new Thickness(0, 0, 8, 6) };
+            _revealFileBtn.Clicked += (_, _) => RevealSelected();
+
+            pathBtnsWrap.Children.Add(_copyPathBtn);
+            pathBtnsWrap.Children.Add(_revealFileBtn);
+
             // Risk Explanation
-            _inspReasonTitle = MakeMetaCaption("RISK & HEURISTIC DETAILS");
+            _inspReasonTitle = MakeMetaCaption("RISK & DETECTION SUMMARY");
             _inspReasonBody = new TextBlock
             {
-                Text = "Select any file in the list to inspect its PE/Mach-O header check, extension spoofing check, byte entropy, and SHA-256 hash.",
+                Text = "Select any file in the list to inspect its executable header check, extension spoofing check, and SHA-256 fingerprint.",
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 17
             };
 
-            // Entropy Meter
-            _inspEntropyLabel = MakeMetaCaption("SHANNON BYTE ENTROPY: —");
-            _inspEntropyFill = new Border
-            {
-                Height = 6,
-                Width = 0,
-                CornerRadius = new CornerRadius(3),
-                HorizontalAlignment = HorizontalAlignment.Left
-            };
-            _inspEntropyTrack = new Border
-            {
-                Height = 6,
-                CornerRadius = new CornerRadius(3),
-                ClipToBounds = true,
-                Child = _inspEntropyFill
-            };
-
-            // SHA-256 Box
-            var shaHeaderRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            shaHeaderRow.Children.Add(MakeMetaCaption("SHA-256 CRYPTOGRAPHIC HASH"));
-            _copyHashBtn = new ActionButton("Copy Hash", SvgIcons.Copy, ActionButtonStyle.Surface, 94, 26, 6);
-            _copyHashBtn.Clicked += async (_, _) => await CopySelectedHashAsync();
-            Grid.SetColumn(_copyHashBtn, 1);
-            shaHeaderRow.Children.Add(_copyHashBtn);
+            // SHA-256 Box + Clean Auto-Sized Copy Button
+            var shaCaption = MakeMetaCaption("SHA-256 FILE FINGERPRINT");
 
             _inspShaText = new TextBlock
             {
@@ -520,54 +493,62 @@ namespace SentinelScan.UI.Views
                 Child = _inspShaText
             };
 
-            // Bottom Actions inside Inspector
-            var actionBtnsGrid = new Grid
+            _copyHashBtn = new ActionButton("Copy SHA-256", SvgIcons.Copy, ActionButtonStyle.Surface, 0, 30, 6)
             {
-                ColumnDefinitions = new ColumnDefinitions("*,8,*"),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, -2, 0, 2)
+            };
+            _copyHashBtn.Clicked += async (_, _) => await CopySelectedHashAsync();
+
+            // Bottom Actions inside Inspector
+            var actionBtnsWrap = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
                 Margin = new Thickness(0, 4, 0, 0)
             };
-            _quarantineBtn = new ActionButton("Quarantine File", SvgIcons.Quarantine, ActionButtonStyle.PrimaryBlue, double.NaN, 36, 8)
+            _quarantineBtn = new ActionButton("Quarantine File", SvgIcons.Quarantine, ActionButtonStyle.PrimaryBlue, 0, 36, 8)
             {
-                IsActionEnabled = false
+                IsActionEnabled = false,
+                Margin = new Thickness(0, 0, 8, 6)
             };
             _quarantineBtn.Clicked += async (_, _) => await QuarantineSelectedAsync();
-            Grid.SetColumn(_quarantineBtn, 0);
 
-            _trustBtn = new ActionButton("Trust SHA-256", SvgIcons.ShieldCheck, ActionButtonStyle.Surface, double.NaN, 36, 8)
+            _trustBtn = new ActionButton("Trust File", SvgIcons.ShieldCheck, ActionButtonStyle.Surface, 0, 36, 8)
             {
-                IsActionEnabled = false
+                IsActionEnabled = false,
+                Margin = new Thickness(0, 0, 8, 6)
             };
             _trustBtn.Clicked += async (_, _) => await TrustSelectedAsync();
-            Grid.SetColumn(_trustBtn, 2);
 
-            actionBtnsGrid.Children.Add(_quarantineBtn);
-            actionBtnsGrid.Children.Add(_trustBtn);
+            actionBtnsWrap.Children.Add(_quarantineBtn);
+            actionBtnsWrap.Children.Add(_trustBtn);
 
             var inspectorStack = new StackPanel
             {
-                Spacing = 11,
+                Spacing = 10,
+                Margin = new Thickness(16, 15, 22, 15),
                 Children =
                 {
                     _inspBanner,
                     _inspActionBox,
                     metaStack,
-                    pathHeaderRow,
+                    pathCaption,
                     _inspPathBox,
+                    pathBtnsWrap,
                     _inspReasonTitle,
                     _inspReasonBody,
-                    _inspEntropyLabel,
-                    _inspEntropyTrack,
-                    shaHeaderRow,
+                    shaCaption,
                     _inspHashBox,
-                    actionBtnsGrid
+                    _copyHashBtn,
+                    actionBtnsWrap
                 }
             };
 
             _inspectorCard = new Border
             {
+                MinWidth = 320,
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(15, 14),
                 Child = new ScrollViewer
                 {
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -932,14 +913,10 @@ namespace SentinelScan.UI.Views
                 row.SetSelected(ReferenceEquals(row.Record, rec));
             }
 
-            // Compute SHA-256 & entropy lazily when user clicks a clean file that wasn't hashed during fast scan
+            // Compute SHA-256 lazily when user clicks a clean file that wasn't hashed during fast scan
             if (string.IsNullOrEmpty(rec.Sha256) && File.Exists(rec.FilePath) && rec.FileSizeBytes <= 64 * 1024 * 1024)
             {
                 rec.Sha256 = DefinitionsService.ComputeFileSha256(rec.FilePath);
-            }
-            if (rec.Entropy <= 0.0 && File.Exists(rec.FilePath) && rec.FileSizeBytes >= 16)
-            {
-                rec.Entropy = Math.Round(HeuristicScannerService.CalculateFileEntropy(rec.FilePath, 1024 * 1024), 2);
             }
 
             UpdateInspector(rec);
@@ -967,9 +944,7 @@ namespace SentinelScan.UI.Views
                 _inspFormatVal.Text = "—";
                 _inspSizeDateVal.Text = "—";
                 _inspFullPathText.Text = "No file selected.";
-                _inspReasonBody.Text = "Click any row in All Scanned Files, Detected Risks, or Quarantined & Trusted to inspect its binary header format, entropy, SHA-256, and risk score.";
-                _inspEntropyLabel.Text = "SHANNON BYTE ENTROPY: —";
-                _inspEntropyFill.Width = 0;
+                _inspReasonBody.Text = "Click any row in All Scanned Files, Detected Risks, or Quarantined & Trusted to inspect its binary header format, SHA-256, and risk score.";
                 _inspShaText.Text = "—";
 
                 _quarantineBtn.IsActionEnabled = false;
@@ -999,13 +974,6 @@ namespace SentinelScan.UI.Views
             _inspSizeDateVal.Text = $"{InspectedFileRecord.FormatBytes(rec.FileSizeBytes)} · Modified {rec.LastModifiedLocal:yyyy-MM-dd HH:mm}";
             _inspFullPathText.Text = rec.FilePath;
             _inspReasonBody.Text = rec.Reason;
-
-            double ent = Math.Clamp(rec.Entropy, 0.0, 8.0);
-            _inspEntropyLabel.Text = $"SHANNON BYTE ENTROPY: {ent:F2} / 8.00";
-            _inspEntropyFill.Width = Math.Max(4, 326.0 * (ent / 8.0));
-            _inspEntropyFill.Background = ent >= _store.Settings.HighEntropyThreshold
-                ? p.DangerBrush
-                : (ent >= 6.5 ? p.WarningBrush : p.SuccessBrush);
 
             _inspShaText.Text = string.IsNullOrEmpty(rec.Sha256) ? "Not available (file > 64 MB or locked)" : rec.Sha256;
 
@@ -1256,7 +1224,6 @@ namespace SentinelScan.UI.Views
             _inspFullPathText.Foreground = p.TextSecondaryBrush;
 
             _inspReasonBody.Foreground = p.TextSecondaryBrush;
-            _inspEntropyTrack.Background = p.SurfaceAltBrush;
 
             _inspHashBox.Background = p.SurfaceAltBrush;
             _inspHashBox.BorderBrush = p.BorderBrush;
@@ -1408,23 +1375,14 @@ namespace SentinelScan.UI.Views
                 grid.Children.Add(_badgePill);
                 Child = grid;
 
-                PointerEntered += (_, _) =>
-                {
-                    _isHovered = true;
-                    ApplyTheme(ThemeManager.Current);
-                };
-                PointerExited += (_, _) =>
-                {
-                    _isHovered = false;
-                    ApplyTheme(ThemeManager.Current);
-                };
-                PointerPressed += (_, e) =>
-                {
-                    if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                UiSafeClick.Attach(
+                    this,
+                    (hovered, _) =>
                     {
-                        Clicked?.Invoke(this, Record);
-                    }
-                };
+                        _isHovered = hovered;
+                        ApplyTheme(ThemeManager.Current);
+                    },
+                    _ => Clicked?.Invoke(this, Record));
 
                 ApplyTheme(ThemeManager.Current);
             }
