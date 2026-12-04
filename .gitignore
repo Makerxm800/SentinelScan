@@ -1,0 +1,39 @@
+## SentinelScan .NET / Visual Studio gitignore
+## Never commit compiled binaries (.exe / .dll) so builds remain clean and free of SmartScreen MOTW warnings.
+
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Ll]og/
+[Ll]ogs/
+
+# Visual Studio / Rider / VS Code
+.vs/
+.idea/
+.vscode/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Build results & publish outputs
+publish/
+artifacts/
+*.exe
+*.dll
+*.pdb
+*.nupkg
+*.snupkg
+
+# OS / temporary files
+Thumbs.db
+.DS_Store
+*.tmp
+*.bak

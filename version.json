@@ -1,0 +1,7 @@
+{
+  "version": "6.1.0",
+  "tag": "v6.1.0",
+  "releasedUtc": "2026-12-04T00:00:00Z",
+  "releaseUrl": "https://github.com/Makerxm800/SentinelScan/releases/tag/v6.1.0",
+  "notes": "SentinelScan v6.1.0 — Offline heuristic scanner, SHA-256 quarantine vault, real-time folder watcher, process/startup/firewall inspectors, secure file shredder, 6 themes, and GitHub update checker."
+}
