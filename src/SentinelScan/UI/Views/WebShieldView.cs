@@ -271,12 +271,13 @@ namespace SentinelScan.UI.Views
             };
             _copyIpBtn.Clicked += async (_, _) =>
             {
-                if (_selectedConnection == null) return;
+                WebConnectionEntry? sel = _selectedConnection;
+                if (sel == null) return;
                 TopLevel? top = TopLevel.GetTopLevel(this);
-                if (top?.Clipboard != null)
+                if (top != null && top.Clipboard != null)
                 {
-                    await top.Clipboard.SetTextAsync(_selectedConnection.RemoteIp);
-                    StatusMessageChanged?.Invoke(this, $"Copied remote IP {_selectedConnection.RemoteIp} to clipboard.");
+                    await top.Clipboard.SetTextAsync(sel.RemoteIp);
+                    StatusMessageChanged?.Invoke(this, $"Copied remote IP {sel.RemoteIp} to clipboard.");
                 }
             };
 
@@ -635,16 +636,19 @@ namespace SentinelScan.UI.Views
                 (string icon, Color tone) = GetRiskVisuals(c.RiskLevel, p);
                 string hostDisplay = string.IsNullOrWhiteSpace(c.Domain) ? "(Direct IP — No Hostname)" : c.Domain;
 
-                _connTable.AddRichRow(
-                    new Control[]
+                _connTable.AddRow(
+                    c,
+                    new[]
                     {
-                        ModernTableWidget.CreateBadgeCell(c.VerdictLabel, icon, tone),
-                        ModernTableWidget.CreateIconTextCell($"{c.ProcessName} ({c.Pid})", SvgIcons.FileExe, p.Accent, p.TextPrimaryBrush, bold: true),
-                        ModernTableWidget.CreatePlainTextCell(hostDisplay, string.IsNullOrWhiteSpace(c.Domain) ? p.TextMutedBrush : p.TextSecondaryBrush),
-                        ModernTableWidget.CreatePlainTextCell($"{c.RemoteIp}:{c.RemotePort}", p.TextPrimaryBrush),
-                        ModernTableWidget.CreatePlainTextCell($"{c.Protocol} · {c.State}", p.TextMutedBrush, 11.5)
+                        c.VerdictLabel,
+                        $"{c.ProcessName} ({c.Pid})",
+                        hostDisplay,
+                        $"{c.RemoteIp}:{c.RemotePort}",
+                        $"{c.Protocol} · {c.State}"
                     },
-                    c);
+                    firstCellBadgeColor: tone,
+                    insertAtTop: false,
+                    firstCellIconSvg: icon);
 
                 if (prevId != null && c.Id == prevId)
                 {
@@ -817,18 +821,20 @@ namespace SentinelScan.UI.Views
                 string enforceLabel = b.EnforcedInOs
                     ? (b.TargetType == "IP" ? "Active OS Firewall Rule" : "Active OS Hosts Sinkhole")
                     : "Web Shield Alert Active";
-                Color enforceColor = b.EnforcedInOs ? p.Success : p.Warning;
 
-                _blockedTable.AddRichRow(
-                    new Control[]
+                _blockedTable.AddRow(
+                    b,
+                    new[]
                     {
-                        ModernTableWidget.CreateBadgeCell(b.TargetType, SvgIcons.Ban, p.Danger),
-                        ModernTableWidget.CreatePlainTextCell(b.Target, p.TextPrimaryBrush, 13, bold: true),
-                        ModernTableWidget.CreateBadgeCell(enforceLabel, SvgIcons.ShieldCheck, enforceColor),
-                        ModernTableWidget.CreatePlainTextCell(b.Reason, p.TextSecondaryBrush),
-                        ModernTableWidget.CreatePlainTextCell(b.AddedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), p.TextMutedBrush, 12)
+                        b.TargetType,
+                        b.Target,
+                        enforceLabel,
+                        b.Reason,
+                        b.AddedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
                     },
-                    b);
+                    firstCellBadgeColor: p.Danger,
+                    insertAtTop: false,
+                    firstCellIconSvg: SvgIcons.Ban);
             }
 
             _blockedTargetsCard.ValueText = _store.Settings.BlockedWebTargets.Count.ToString("N0");
