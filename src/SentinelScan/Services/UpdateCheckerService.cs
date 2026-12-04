@@ -11,7 +11,7 @@ namespace SentinelScan.Services
 {
     public sealed class UpdateCheckerService
     {
-        public const string CurrentVersionString = "6.2.0";
+        public const string CurrentVersionString = "6.3.0";
         public const string RepositoryOwner = "Makerxm800";
         public const string RepositoryName = "SentinelScan";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/Makerxm800/SentinelScan/releases/latest";

@@ -11,10 +11,17 @@ namespace SentinelScan.Services
 {
     public sealed class HeuristicScannerService
     {
+        public const int MaxStoredCleanRecordsPerScan = 1500;
+
         private static readonly HashSet<string> ExecutableExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".exe", ".scr", ".com", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".pif", ".msi", ".ps1",
             ".command", ".tool", ".pkg", ".sh", ".action", ".workflow"
+        };
+
+        private static readonly HashSet<string> ScriptExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".ps1", ".sh", ".command", ".py", ".rb"
         };
 
         private static readonly HashSet<string> BaitExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -29,6 +36,21 @@ namespace SentinelScan.Services
             ".exe", ".dll", ".scr", ".sys", ".ocx", ".cpl", ".efi", ".dylib", ".so"
         };
 
+        private static readonly HashSet<string> ArchiveExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso", ".dmg", ".cab", ".nupkg"
+        };
+
+        private static readonly HashSet<string> DocumentExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".rtf", ".csv"
+        };
+
+        private static readonly HashSet<string> MediaExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".mp3", ".wav", ".flac", ".mp4", ".mkv", ".mov", ".avi"
+        };
+
         private static readonly string[] RansomNotePrefixes = new[]
         {
             "decrypt_instructions",
@@ -41,11 +63,56 @@ namespace SentinelScan.Services
 
         private readonly AppDataStore _store;
         private readonly DefinitionsService _definitions;
+        private readonly QuarantineService? _quarantine;
 
-        public HeuristicScannerService(AppDataStore store, DefinitionsService definitions)
+        public HeuristicScannerService(AppDataStore store, DefinitionsService definitions, QuarantineService? quarantine = null)
         {
             _store = store;
             _definitions = definitions;
+            _quarantine = quarantine;
+        }
+
+        public static string ClassifyFileCategory(string extension, bool isPe, bool isMachO)
+        {
+            if (isPe || string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase) || string.Equals(extension, ".msi", StringComparison.OrdinalIgnoreCase) || string.Equals(extension, ".scr", StringComparison.OrdinalIgnoreCase))
+                return "Executable";
+            if (isMachO || string.Equals(extension, ".pkg", StringComparison.OrdinalIgnoreCase))
+                return "macOS Binary";
+            if (string.Equals(extension, ".dll", StringComparison.OrdinalIgnoreCase) || string.Equals(extension, ".sys", StringComparison.OrdinalIgnoreCase) || string.Equals(extension, ".dylib", StringComparison.OrdinalIgnoreCase) || string.Equals(extension, ".so", StringComparison.OrdinalIgnoreCase))
+                return "System Library";
+            if (ScriptExtensions.Contains(extension))
+                return "Script";
+            if (ArchiveExtensions.Contains(extension))
+                return "Archive";
+            if (DocumentExtensions.Contains(extension))
+                return "Document";
+            if (MediaExtensions.Contains(extension))
+                return "Media";
+            return "Data / Config";
+        }
+
+        public static string ClassifyBinaryFormat(string extension, bool isPe, bool isMachO)
+        {
+            if (isPe) return "Windows PE Binary (MZ/PE)";
+            if (isMachO) return "macOS Mach-O Binary";
+            if (ScriptExtensions.Contains(extension)) return $"Script ({extension.ToLowerInvariant()})";
+            if (ArchiveExtensions.Contains(extension)) return $"Compressed Archive ({extension.ToLowerInvariant()})";
+            if (DocumentExtensions.Contains(extension)) return $"Document ({extension.ToLowerInvariant()})";
+            if (MediaExtensions.Contains(extension)) return $"Media Asset ({extension.ToLowerInvariant()})";
+            return string.IsNullOrWhiteSpace(extension) ? "Raw Data File" : $"{extension.TrimStart('.').ToUpperInvariant()} File";
+        }
+
+        public static int ComputeRiskScore(ThreatSeverity severity, double entropy)
+        {
+            int baseScore = severity switch
+            {
+                ThreatSeverity.Critical => 96,
+                ThreatSeverity.High => 82,
+                ThreatSeverity.Medium => 58,
+                _ => 34
+            };
+            if (entropy >= 7.5) baseScore = Math.Min(99, baseScore + 3);
+            return baseScore;
         }
 
         public List<string> GetQuickScanTargets()
@@ -127,6 +194,7 @@ namespace SentinelScan.Services
                 summary.TargetDescription = targets.Count == 1 ? targets[0] : $"{targets.Count} locations";
                 var stopwatch = Stopwatch.StartNew();
                 long lastReportMs = 0;
+                var pendingBatch = new List<InspectedFileRecord>(32);
 
                 foreach (string target in targets)
                 {
@@ -138,11 +206,11 @@ namespace SentinelScan.Services
 
                     if (File.Exists(target))
                     {
-                        InspectPathFile(target, summary, stopwatch, ref lastReportMs, progress, forceReport: true);
+                        InspectPathFile(target, summary, pendingBatch, stopwatch, ref lastReportMs, progress, forceReport: true);
                     }
                     else if (Directory.Exists(target))
                     {
-                        TraverseDirectory(target, summary, stopwatch, ref lastReportMs, progress, cancellationToken);
+                        TraverseDirectory(target, summary, pendingBatch, stopwatch, ref lastReportMs, progress, cancellationToken);
                     }
                 }
 
@@ -154,16 +222,25 @@ namespace SentinelScan.Services
                     summary.WasCancelled = true;
                 }
 
+                List<InspectedFileRecord>? finalBatch = null;
+                if (pendingBatch.Count > 0)
+                {
+                    finalBatch = new List<InspectedFileRecord>(pendingBatch);
+                    pendingBatch.Clear();
+                }
+
                 progress?.Report(new ScanProgress
                 {
                     FilesScanned = summary.FilesScanned,
+                    CleanCount = summary.CleanFilesCount,
                     FindingsCount = summary.Findings.Count,
                     CriticalCount = summary.CriticalCount,
-                    CurrentFile = summary.WasCancelled ? "Scan cancelled." : "Scan complete.",
-                    ElapsedSeconds = stopwatch.Elapsed.TotalSeconds
+                    TrustedOrQuarantinedCount = summary.TrustedFilesCount,
+                    CurrentFile = summary.WasCancelled ? "Scan stopped by user." : "Scan complete.",
+                    ElapsedSeconds = stopwatch.Elapsed.TotalSeconds,
+                    RecentBatch = finalBatch
                 });
 
-                // Persist statistics & history
                 _store.Settings.TotalFilesScannedLifetime += summary.FilesScanned;
                 _store.Settings.LastScanFilesScanned = summary.FilesScanned;
                 _store.Settings.LastScanFindings = summary.Findings.Count;
@@ -200,6 +277,7 @@ namespace SentinelScan.Services
         private void TraverseDirectory(
             string rootDirectory,
             ScanSummary summary,
+            List<InspectedFileRecord> pendingBatch,
             Stopwatch stopwatch,
             ref long lastReportMs,
             IProgress<ScanProgress>? progress,
@@ -241,7 +319,7 @@ namespace SentinelScan.Services
                         return;
                     }
 
-                    InspectPathFile(files[i], summary, stopwatch, ref lastReportMs, progress, forceReport: false);
+                    InspectPathFile(files[i], summary, pendingBatch, stopwatch, ref lastReportMs, progress, forceReport: false);
                 }
 
                 try
@@ -255,7 +333,6 @@ namespace SentinelScan.Services
                             FileAttributes attrs = File.GetAttributes(sub);
                             if ((attrs & FileAttributes.ReparsePoint) != 0)
                             {
-                                // Skip symlink / junction loops
                                 continue;
                             }
                             if (!_store.Settings.ScanHiddenFiles && (attrs & FileAttributes.Hidden) != 0)
@@ -290,6 +367,11 @@ namespace SentinelScan.Services
                 return false;
             }
 
+            if (full.StartsWith(_store.BaseDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
             foreach (string excluded in _store.Settings.ExcludedDirectories)
             {
                 if (string.IsNullOrWhiteSpace(excluded))
@@ -310,12 +392,15 @@ namespace SentinelScan.Services
         private void InspectPathFile(
             string filePath,
             ScanSummary summary,
+            List<InspectedFileRecord> pendingBatch,
             Stopwatch stopwatch,
             ref long lastReportMs,
             IProgress<ScanProgress>? progress,
             bool forceReport)
         {
             ScanFinding? finding = null;
+            InspectedFileRecord? record = null;
+
             try
             {
                 var info = new FileInfo(filePath);
@@ -337,10 +422,44 @@ namespace SentinelScan.Services
                 }
 
                 summary.FilesScanned++;
-                finding = AnalyzeFile(info);
-                if (finding != null)
+                record = AnalyzeFileDetailed(info, computeCleanHashForSmallFiles: summary.FilesScanned <= 400);
+
+                if (record.Outcome == InspectedFileOutcome.RiskDetected && record.LinkedFinding != null)
                 {
+                    finding = record.LinkedFinding;
+                    if (finding.Severity == ThreatSeverity.Critical &&
+                        _store.Settings.AutoQuarantineCriticalRealtime &&
+                        _quarantine != null)
+                    {
+                        _quarantine.QuarantineFile(info.FullName, finding.RuleName, finding.Severity, out string? qErr);
+                        if (string.IsNullOrEmpty(qErr))
+                        {
+                            finding.Quarantined = true;
+                            finding.ActionTaken = "Auto-quarantined into encrypted .qvault container";
+                            record.Outcome = InspectedFileOutcome.Quarantined;
+                            record.ActionTaken = finding.ActionTaken;
+                            summary.TrustedFilesCount++;
+                        }
+                    }
+
                     summary.Findings.Add(finding);
+                    summary.InspectedFiles.Add(record);
+                    pendingBatch.Add(record);
+                }
+                else if (record.Outcome == InspectedFileOutcome.TrustedAllowlist)
+                {
+                    summary.TrustedFilesCount++;
+                    summary.InspectedFiles.Add(record);
+                    pendingBatch.Add(record);
+                }
+                else
+                {
+                    summary.CleanFilesCount++;
+                    if (summary.CleanFilesCount <= MaxStoredCleanRecordsPerScan)
+                    {
+                        summary.InspectedFiles.Add(record);
+                        pendingBatch.Add(record);
+                    }
                 }
             }
             catch
@@ -349,22 +468,38 @@ namespace SentinelScan.Services
             }
 
             long nowMs = stopwatch.ElapsedMilliseconds;
-            if (progress != null && (forceReport || finding != null || nowMs - lastReportMs >= 85))
+            if (progress != null && (forceReport || finding != null || nowMs - lastReportMs >= 90))
             {
                 lastReportMs = nowMs;
+                List<InspectedFileRecord>? batchToSend = null;
+                if (pendingBatch.Count > 0)
+                {
+                    batchToSend = new List<InspectedFileRecord>(pendingBatch);
+                    pendingBatch.Clear();
+                }
+
                 progress.Report(new ScanProgress
                 {
                     FilesScanned = summary.FilesScanned,
+                    CleanCount = summary.CleanFilesCount,
                     FindingsCount = summary.Findings.Count,
                     CriticalCount = summary.CriticalCount,
+                    TrustedOrQuarantinedCount = summary.TrustedFilesCount,
                     CurrentFile = filePath,
                     ElapsedSeconds = stopwatch.Elapsed.TotalSeconds,
-                    LatestFinding = finding
+                    LatestFinding = finding,
+                    RecentBatch = batchToSend
                 });
             }
         }
 
         public ScanFinding? ScanSingleFile(string filePath)
+        {
+            InspectedFileRecord? rec = InspectSingleFileDetailed(filePath);
+            return rec?.LinkedFinding;
+        }
+
+        public InspectedFileRecord? InspectSingleFileDetailed(string filePath)
         {
             try
             {
@@ -373,7 +508,7 @@ namespace SentinelScan.Services
                 {
                     return null;
                 }
-                return AnalyzeFile(info);
+                return AnalyzeFileDetailed(info, computeCleanHashForSmallFiles: true);
             }
             catch
             {
@@ -381,43 +516,68 @@ namespace SentinelScan.Services
             }
         }
 
-        private ScanFinding? AnalyzeFile(FileInfo info)
+        private InspectedFileRecord AnalyzeFileDetailed(FileInfo info, bool computeCleanHashForSmallFiles)
         {
             string fileName = info.Name;
             string extension = info.Extension;
             long length = info.Length;
+            string dirPath = info.DirectoryName ?? string.Empty;
 
-            // Read sample header + compute entropy/hash only when needed or for small/relevant files
+            bool isValidPe = length >= 64 && _store.Settings.InspectExecutableHeaders && CheckIsWindowsPe(info.FullName);
+            bool isValidMachO = length >= 32 && !isValidPe && _store.Settings.InspectExecutableHeaders && CheckIsMacMachO(info.FullName);
+            bool isNativeBinary = isValidPe || isValidMachO;
+
+            string category = ClassifyFileCategory(extension, isValidPe, isValidMachO);
+            string binFormat = ClassifyBinaryFormat(extension, isValidPe, isValidMachO);
+
             string sha256 = string.Empty;
-
-            // Always compute SHA-256 for files <= 16 MB or executable/script types, or if custom blocklist has entries
             bool shouldHashImmediately = length > 0 && (
-                length <= 16 * 1024 * 1024 ||
+                (computeCleanHashForSmallFiles && length <= 4 * 1024 * 1024) ||
+                length <= 512 * 1024 ||
                 ExecutableExtensions.Contains(extension) ||
                 PeExtensions.Contains(extension) ||
-                _definitions.Database.BlocklistHashes.Count > 0);
+                _definitions.Database.BlocklistHashes.Count > 0 ||
+                _definitions.Database.AllowlistHashes.Count > 0);
 
             if (shouldHashImmediately)
             {
                 sha256 = DefinitionsService.ComputeFileSha256(info.FullName);
-                if (_definitions.IsAllowlisted(sha256))
+                if (!string.IsNullOrEmpty(sha256) && _definitions.IsAllowlisted(sha256))
                 {
-                    return null;
+                    return new InspectedFileRecord
+                    {
+                        FilePath = info.FullName,
+                        FileName = fileName,
+                        DirectoryPath = dirPath,
+                        Extension = extension,
+                        FileCategory = category,
+                        BinaryFormat = binFormat,
+                        FileSizeBytes = length,
+                        LastModifiedLocal = info.LastWriteTime,
+                        InspectedAtLocal = DateTime.Now,
+                        Outcome = InspectedFileOutcome.TrustedAllowlist,
+                        Severity = null,
+                        RiskScore = 0,
+                        RuleId = "TRUST.Allowlist",
+                        RuleName = "Trusted SHA-256 Signature",
+                        Reason = "This file's cryptographic SHA-256 hash is registered in your local Trusted Allowlist.",
+                        ActionTaken = "Allowed · Trusted SHA-256 signature (file untouched)",
+                        Entropy = 0.0,
+                        Sha256 = sha256
+                    };
                 }
 
-                // 1. Standard AV Verification Test Hash (68-byte test file)
+                // 1. Standard AV Verification Test Hash
                 if (length <= 128 &&
                     _definitions.IsRuleEnabled("SIG.KnownTestHash") &&
                     string.Equals(sha256, DefinitionsService.StandardTestFileSha256, StringComparison.OrdinalIgnoreCase))
                 {
-                    return CreateFinding(
-                        info,
+                    return BuildRiskRecord(
+                        info, category, binFormat,
                         "SIG.KnownTestHash",
                         "Test.StandardVerificationFile",
                         "Matched standard anti-malware verification test file SHA-256 signature.",
-                        ThreatSeverity.Critical,
-                        0.0,
-                        sha256);
+                        ThreatSeverity.Critical, 0.0, sha256);
                 }
 
                 // 2. Custom SHA-256 Blocklist
@@ -426,46 +586,44 @@ namespace SentinelScan.Services
                     CustomHashRule? match = _definitions.FindBlocklistMatch(sha256);
                     if (match != null)
                     {
-                        return CreateFinding(
-                            info,
+                        return BuildRiskRecord(
+                            info, category, binFormat,
                             "SIG.CustomBlocklist",
                             match.Label,
-                            "Matched custom SHA-256 blocklist rule.",
-                            match.Severity,
-                            0.0,
-                            sha256);
+                            "Matched custom SHA-256 blocklist signature in your local threat database.",
+                            match.Severity, 0.0, sha256);
                     }
                 }
             }
 
             // 3. Right-to-Left Override Unicode Spoofing
-            if (_definitions.IsRuleEnabled("HEUR.RTLOFilename") && fileName.IndexOf('\u202E') >= 0)
+            if (_store.Settings.DetectExtensionSpoofing &&
+                _definitions.IsRuleEnabled("HEUR.RTLOFilename") &&
+                fileName.IndexOf('\u202E') >= 0)
             {
-                return CreateFinding(
-                    info,
+                return BuildRiskRecord(
+                    info, category, binFormat,
                     "HEUR.RTLOFilename",
                     "Heur.Spoof.RTLOFilename",
-                    "Filename contains Unicode Right-to-Left Override (U+202E) used to disguise file extensions.",
-                    ThreatSeverity.High,
-                    0.0,
-                    EnsureHash(info.FullName, sha256));
+                    "Filename contains hidden Unicode Right-to-Left Override (U+202E) character used to reverse and disguise dangerous file extensions.",
+                    ThreatSeverity.High, 0.0, EnsureHash(info.FullName, sha256));
             }
 
             // 4. Double Extension Masquerading (e.g., invoice.pdf.exe)
-            if (_definitions.IsRuleEnabled("HEUR.DoubleExtension") && ExecutableExtensions.Contains(extension))
+            if (_store.Settings.DetectExtensionSpoofing &&
+                _definitions.IsRuleEnabled("HEUR.DoubleExtension") &&
+                ExecutableExtensions.Contains(extension))
             {
                 string withoutOuterExt = Path.GetFileNameWithoutExtension(fileName);
                 string innerExt = Path.GetExtension(withoutOuterExt);
                 if (!string.IsNullOrEmpty(innerExt) && BaitExtensions.Contains(innerExt))
                 {
-                    return CreateFinding(
-                        info,
+                    return BuildRiskRecord(
+                        info, category, binFormat,
                         "HEUR.DoubleExtension",
                         $"Heur.Masquerade.DoubleExt ({innerExt}{extension})",
-                        $"Executable file uses double extension '{innerExt}{extension}' to mimic a harmless document or media file.",
-                        ThreatSeverity.High,
-                        0.0,
-                        EnsureHash(info.FullName, sha256));
+                        $"Executable file uses deceptive double extension '{innerExt}{extension}' to impersonate a harmless {innerExt} document or media file.",
+                        ThreatSeverity.High, 0.0, EnsureHash(info.FullName, sha256));
                 }
             }
 
@@ -481,14 +639,12 @@ namespace SentinelScan.Services
                 {
                     if (lowerStem.Contains(prefix, StringComparison.Ordinal))
                     {
-                        return CreateFinding(
-                            info,
+                        return BuildRiskRecord(
+                            info, category, binFormat,
                             "HEUR.RansomNotePattern",
                             "Heur.RansomNote.Artifact",
-                            "Filename matches common ransomware extortion note pattern.",
-                            ThreatSeverity.Critical,
-                            0.0,
-                            EnsureHash(info.FullName, sha256));
+                            "Filename matches known ransomware extortion / recovery instruction note naming pattern.",
+                            ThreatSeverity.Critical, 0.0, EnsureHash(info.FullName, sha256));
                     }
                 }
             }
@@ -503,80 +659,156 @@ namespace SentinelScan.Services
                     (content.Contains("open=", StringComparison.OrdinalIgnoreCase) ||
                      content.Contains("shellexecute=", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return CreateFinding(
-                        info,
+                    return BuildRiskRecord(
+                        info, category, binFormat,
                         "HEUR.AutorunInf",
                         "Heur.Persistence.AutorunInf",
-                        "Autorun directive configured to execute binary automatically upon volume access.",
-                        ThreatSeverity.Medium,
-                        0.0,
-                        EnsureHash(info.FullName, sha256));
+                        "Autorun directive configured to launch an executable automatically when a removable drive is opened.",
+                        ThreatSeverity.Medium, 0.0, EnsureHash(info.FullName, sha256));
                 }
             }
 
-            // Binary header & entropy inspection for non-empty files
+            double computedEntropy = 0.0;
+
             if (length >= 64)
             {
-                bool isValidPe = CheckIsWindowsPe(info.FullName);
-                bool isValidMachO = !isValidPe && CheckIsMacMachO(info.FullName);
-                bool isNativeBinary = isValidPe || isValidMachO;
-
                 // 7. Disguised PE / Mach-O Binary (native header inside .jpg/.pdf/.txt/etc.)
-                if (isNativeBinary && _definitions.IsRuleEnabled("HEUR.DisguisedPE") && BaitExtensions.Contains(extension))
+                if (isNativeBinary &&
+                    _store.Settings.InspectExecutableHeaders &&
+                    _definitions.IsRuleEnabled("HEUR.DisguisedPE") &&
+                    BaitExtensions.Contains(extension))
                 {
-                    double ent = CalculateFileEntropy(info.FullName, maxSampleBytes: 2 * 1024 * 1024);
+                    computedEntropy = CalculateFileEntropy(info.FullName, maxSampleBytes: 2 * 1024 * 1024);
                     string binKind = isValidMachO ? "MachOBinary" : "PEBinary";
-                    return CreateFinding(
-                        info,
+                    return BuildRiskRecord(
+                        info, category, binFormat,
                         "HEUR.DisguisedPE",
                         $"Heur.Disguised.{binKind} ({extension})",
-                        $"File carries non-executable extension '{extension}' but contains a compiled native executable header.",
-                        ThreatSeverity.High,
-                        ent,
-                        EnsureHash(info.FullName, sha256));
+                        $"File claims to be '{extension}' by name, but raw header bytes reveal a compiled {binFormat} executable.",
+                        ThreatSeverity.High, computedEntropy, EnsureHash(info.FullName, sha256));
                 }
 
                 // 8. Loose Executable Directly Inside Root Temp Folder
                 if (_definitions.IsRuleEnabled("HEUR.TempExecutable") && ExecutableExtensions.Contains(extension))
                 {
                     string tempRoot = Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    string? parentDir = info.DirectoryName?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    string? parentDir = dirPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     if (!string.IsNullOrEmpty(parentDir) && string.Equals(parentDir, tempRoot, StringComparison.OrdinalIgnoreCase))
                     {
-                        double ent = isNativeBinary ? CalculateFileEntropy(info.FullName, 1024 * 1024) : 0.0;
-                        return CreateFinding(
-                            info,
+                        computedEntropy = isNativeBinary ? CalculateFileEntropy(info.FullName, 1024 * 1024) : 0.0;
+                        return BuildRiskRecord(
+                            info, category, binFormat,
                             "HEUR.TempExecutable",
                             "Heur.Suspicious.RootTempExec",
-                            "Standalone executable or script located directly inside the root temporary directory.",
-                            ThreatSeverity.Medium,
-                            ent,
-                            EnsureHash(info.FullName, sha256));
+                            "Standalone executable or script placed directly inside the root OS Temp folder — a frequent staging path for droppers.",
+                            ThreatSeverity.Medium, computedEntropy, EnsureHash(info.FullName, sha256));
                     }
                 }
 
                 // 9. High-Entropy Packed Native Binary
-                if (isNativeBinary && _definitions.IsRuleEnabled("HEUR.HighEntropyPacked") && (PeExtensions.Contains(extension) || isValidMachO))
+                if (isNativeBinary && (PeExtensions.Contains(extension) || isValidMachO))
                 {
-                    double entropy = CalculateFileEntropy(info.FullName, maxSampleBytes: 2 * 1024 * 1024);
-                    if (entropy >= _store.Settings.HighEntropyThreshold)
+                    computedEntropy = Math.Round(CalculateFileEntropy(info.FullName, maxSampleBytes: 2 * 1024 * 1024), 2);
+                    if (_store.Settings.DetectHighEntropyBinaries &&
+                        _definitions.IsRuleEnabled("HEUR.HighEntropyPacked") &&
+                        computedEntropy >= _store.Settings.HighEntropyThreshold)
                     {
-                        return CreateFinding(
-                            info,
+                        return BuildRiskRecord(
+                            info, category, binFormat,
                             "HEUR.HighEntropyPacked",
                             "Heur.Packed.HighEntropyBinary",
-                            $"Executable binary has high Shannon byte entropy ({entropy:F2} / 8.00), typical of packed or encrypted payloads.",
-                            ThreatSeverity.Low,
-                            entropy,
-                            EnsureHash(info.FullName, sha256));
+                            $"Executable binary has elevated Shannon byte entropy ({computedEntropy:F2} / 8.00 ≥ {_store.Settings.HighEntropyThreshold:F2}), characteristic of compressed packers, crypters, or obfuscated payloads.",
+                            ThreatSeverity.Low, computedEntropy, EnsureHash(info.FullName, sha256));
                     }
                 }
             }
 
-            return null;
+            return new InspectedFileRecord
+            {
+                FilePath = info.FullName,
+                FileName = fileName,
+                DirectoryPath = dirPath,
+                Extension = extension,
+                FileCategory = category,
+                BinaryFormat = binFormat,
+                FileSizeBytes = length,
+                LastModifiedLocal = info.LastWriteTime,
+                InspectedAtLocal = DateTime.Now,
+                Outcome = InspectedFileOutcome.VerifiedClean,
+                Severity = null,
+                RiskScore = 0,
+                RuleId = string.Empty,
+                RuleName = "Verified Clean",
+                Reason = isNativeBinary
+                    ? $"Verified {binFormat} header & entropy ({computedEntropy:F2} / 8.00) — no spoofing or blocklisted signatures detected."
+                    : "Passed offline heuristic, extension masquerade, and signature checks with zero risk indicators.",
+                ActionTaken = "Read-only inspection · Original file left untouched",
+                Entropy = computedEntropy,
+                Sha256 = sha256
+            };
         }
 
-        private string EnsureHash(string filePath, string existingSha256)
+        private static InspectedFileRecord BuildRiskRecord(
+            FileInfo info,
+            string category,
+            string binFormat,
+            string ruleId,
+            string ruleName,
+            string reason,
+            ThreatSeverity severity,
+            double entropy,
+            string sha256)
+        {
+            int score = ComputeRiskScore(severity, entropy);
+            double roundedEnt = Math.Round(entropy, 2);
+            const string actionText = "Flagged for review · File untouched until you quarantine or trust it";
+
+            var finding = new ScanFinding
+            {
+                FilePath = info.FullName,
+                FileName = info.Name,
+                DirectoryPath = info.DirectoryName ?? string.Empty,
+                Extension = info.Extension,
+                FileCategory = category,
+                BinaryFormat = binFormat,
+                RuleId = ruleId,
+                RuleName = ruleName,
+                Reason = reason,
+                ActionTaken = actionText,
+                Severity = severity,
+                RiskScore = score,
+                FileSizeBytes = info.Length,
+                Entropy = roundedEnt,
+                Sha256 = sha256,
+                LastModifiedLocal = info.LastWriteTime,
+                DetectedAtLocal = DateTime.Now
+            };
+
+            return new InspectedFileRecord
+            {
+                FilePath = info.FullName,
+                FileName = info.Name,
+                DirectoryPath = info.DirectoryName ?? string.Empty,
+                Extension = info.Extension,
+                FileCategory = category,
+                BinaryFormat = binFormat,
+                FileSizeBytes = info.Length,
+                LastModifiedLocal = info.LastWriteTime,
+                InspectedAtLocal = finding.DetectedAtLocal,
+                Outcome = InspectedFileOutcome.RiskDetected,
+                Severity = severity,
+                RiskScore = score,
+                RuleId = ruleId,
+                RuleName = ruleName,
+                Reason = reason,
+                ActionTaken = actionText,
+                Entropy = roundedEnt,
+                Sha256 = sha256,
+                LinkedFinding = finding
+            };
+        }
+
+        private static string EnsureHash(string filePath, string existingSha256)
         {
             if (!string.IsNullOrEmpty(existingSha256))
             {
@@ -592,35 +824,6 @@ namespace SentinelScan.Services
             }
         }
 
-        private ScanFinding? CreateFinding(
-            FileInfo info,
-            string ruleId,
-            string ruleName,
-            string reason,
-            ThreatSeverity severity,
-            double entropy,
-            string sha256)
-        {
-            if (!string.IsNullOrEmpty(sha256) && _definitions.IsAllowlisted(sha256))
-            {
-                return null;
-            }
-
-            return new ScanFinding
-            {
-                FilePath = info.FullName,
-                FileName = info.Name,
-                RuleId = ruleId,
-                RuleName = ruleName,
-                Reason = reason,
-                Severity = severity,
-                FileSizeBytes = info.Length,
-                Entropy = Math.Round(entropy, 2),
-                Sha256 = sha256,
-                DetectedAtLocal = DateTime.Now
-            };
-        }
-
         public static bool CheckIsWindowsPe(string filePath)
         {
             try
@@ -633,7 +836,7 @@ namespace SentinelScan.Services
 
                 Span<byte> dosHeader = stackalloc byte[64];
                 int read = fs.Read(dosHeader);
-                if (read < 64 || dosHeader[0] != 0x4D || dosHeader[1] != 0x5A) // 'M', 'Z'
+                if (read < 64 || dosHeader[0] != 0x4D || dosHeader[1] != 0x5A)
                 {
                     return false;
                 }
@@ -651,7 +854,7 @@ namespace SentinelScan.Services
                     return false;
                 }
 
-                return peSig[0] == 0x50 && peSig[1] == 0x45 && peSig[2] == 0x00 && peSig[3] == 0x00; // "PE\0\0"
+                return peSig[0] == 0x50 && peSig[1] == 0x45 && peSig[2] == 0x00 && peSig[3] == 0x00;
             }
             catch
             {
@@ -676,7 +879,6 @@ namespace SentinelScan.Services
                 }
 
                 uint m = BitConverter.ToUInt32(magic);
-                // MH_MAGIC (0xFEEDFACE), MH_CIGAM (0xCEFAEDFE), MH_MAGIC_64 (0xFEEDFACF), MH_CIGAM_64 (0xCFFAEDFE)
                 return m == 0xFEEDFACEu || m == 0xCEFAEDFEu || m == 0xFEEDFACFu || m == 0xCFFAEDFEu;
             }
             catch

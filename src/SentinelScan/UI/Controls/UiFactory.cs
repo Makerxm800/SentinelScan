@@ -1,9 +1,12 @@
 using System;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Transformation;
 using SentinelScan.Services;
 using SentinelScan.Themes;
 
@@ -26,6 +29,52 @@ namespace SentinelScan.UI.Controls
         Green
     }
 
+    public static class UiAnim
+    {
+        private static readonly TransformOperations ScaleIdentity = TransformOperations.Parse("scale(1, 1)");
+        private static readonly TransformOperations ScaleHover = TransformOperations.Parse("scale(1.022, 1.022)");
+        private static readonly TransformOperations ScalePressed = TransformOperations.Parse("scale(0.965, 0.965)");
+        private static readonly TransformOperations LiftHover = TransformOperations.Parse("translateY(-2px)");
+        private static readonly TransformOperations TranslateZero = TransformOperations.Parse("translateY(0px)");
+
+        public static TransformOperations Identity => ScaleIdentity;
+        public static TransformOperations Hover => ScaleHover;
+        public static TransformOperations Pressed => ScalePressed;
+        public static TransformOperations CardLift => LiftHover;
+        public static TransformOperations CardRest => TranslateZero;
+
+        public static Transitions CreateControlTransitions()
+        {
+            return new Transitions
+            {
+                new BrushTransition
+                {
+                    Property = Border.BackgroundProperty,
+                    Duration = TimeSpan.FromMilliseconds(165),
+                    Easing = new CubicEaseOut()
+                },
+                new BrushTransition
+                {
+                    Property = Border.BorderBrushProperty,
+                    Duration = TimeSpan.FromMilliseconds(165),
+                    Easing = new CubicEaseOut()
+                },
+                new DoubleTransition
+                {
+                    Property = Visual.OpacityProperty,
+                    Duration = TimeSpan.FromMilliseconds(150),
+                    Easing = new CubicEaseOut()
+                },
+                new TransformOperationsTransition
+                {
+                    Property = Visual.RenderTransformProperty,
+                    Duration = TimeSpan.FromMilliseconds(135),
+                    Easing = new CubicEaseOut()
+                }
+            };
+        }
+    }
+
     public sealed class ActionButton : Border
     {
         private readonly string? _iconSvg;
@@ -33,6 +82,7 @@ namespace SentinelScan.UI.Controls
         private readonly TextBlock? _label;
         private ActionButtonStyle _style;
         private bool _isHovered;
+        private bool _isPressed;
         private bool _isEnabledState = true;
 
         public event EventHandler? Clicked;
@@ -43,8 +93,14 @@ namespace SentinelScan.UI.Controls
             set
             {
                 _isEnabledState = value;
-                Opacity = value ? 1.0 : 0.48;
+                Opacity = value ? 1.0 : 0.45;
                 Cursor = value ? new Cursor(StandardCursorType.Hand) : new Cursor(StandardCursorType.Arrow);
+                if (!value)
+                {
+                    _isHovered = false;
+                    _isPressed = false;
+                }
+                UpdateVisualTransform();
                 RefreshColors();
             }
         }
@@ -88,8 +144,11 @@ namespace SentinelScan.UI.Controls
             }
             Height = height;
             CornerRadius = new CornerRadius(cornerRadius);
-            Padding = string.IsNullOrEmpty(text) ? new Thickness(0) : new Thickness(16, 0);
+            Padding = string.IsNullOrEmpty(text) ? new Thickness(0) : new Thickness(15, 0);
             Cursor = new Cursor(StandardCursorType.Hand);
+            RenderTransformOrigin = RelativePoint.Center;
+            RenderTransform = UiAnim.Identity;
+            Transitions = UiAnim.CreateControlTransitions();
 
             var row = new StackPanel
             {
@@ -122,22 +181,56 @@ namespace SentinelScan.UI.Controls
             PointerEntered += (_, _) =>
             {
                 _isHovered = true;
+                UpdateVisualTransform();
                 RefreshColors();
             };
             PointerExited += (_, _) =>
             {
                 _isHovered = false;
+                _isPressed = false;
+                UpdateVisualTransform();
                 RefreshColors();
             };
             PointerPressed += (_, e) =>
             {
                 if (_isEnabledState && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
                 {
+                    _isPressed = true;
+                    UpdateVisualTransform();
+                }
+            };
+            PointerReleased += (_, e) =>
+            {
+                bool wasPressed = _isPressed;
+                _isPressed = false;
+                UpdateVisualTransform();
+                if (wasPressed && _isEnabledState && _isHovered)
+                {
                     Clicked?.Invoke(this, EventArgs.Empty);
                 }
             };
 
             RefreshColors();
+        }
+
+        private void UpdateVisualTransform()
+        {
+            if (!_isEnabledState)
+            {
+                RenderTransform = UiAnim.Identity;
+            }
+            else if (_isPressed)
+            {
+                RenderTransform = UiAnim.Pressed;
+            }
+            else if (_isHovered)
+            {
+                RenderTransform = UiAnim.Hover;
+            }
+            else
+            {
+                RenderTransform = UiAnim.Identity;
+            }
         }
 
         public void RefreshColors()
@@ -149,31 +242,40 @@ namespace SentinelScan.UI.Controls
             {
                 case ActionButtonStyle.PrimaryBlue:
                     Background = _isHovered && _isEnabledState ? p.AccentHoverBrush : p.AccentBrush;
+                    BorderBrush = Brushes.Transparent;
                     BorderThickness = new Thickness(0);
                     fg = Brushes.White;
                     break;
 
                 case ActionButtonStyle.SecondaryPurple:
                     Background = _isHovered && _isEnabledState ? p.AccentSecondaryHoverBrush : p.AccentSecondaryBrush;
+                    BorderBrush = Brushes.Transparent;
                     BorderThickness = new Thickness(0);
                     fg = Brushes.White;
                     break;
 
                 case ActionButtonStyle.Danger:
-                    Background = p.DangerBrush;
+                    Color dc = p.Danger;
+                    Background = _isHovered && _isEnabledState
+                        ? new SolidColorBrush(Color.FromRgb((byte)Math.Min(255, dc.R + 18), (byte)Math.Min(255, dc.G + 18), (byte)Math.Min(255, dc.B + 18)))
+                        : p.DangerBrush;
+                    BorderBrush = Brushes.Transparent;
                     BorderThickness = new Thickness(0);
                     fg = Brushes.White;
                     break;
 
                 case ActionButtonStyle.Success:
                     Background = p.SuccessBrush;
+                    BorderBrush = Brushes.Transparent;
                     BorderThickness = new Thickness(0);
                     fg = new SolidColorBrush(Color.FromRgb(12, 26, 20));
                     break;
 
                 default:
                     Background = _isHovered && _isEnabledState ? p.SurfaceHoverBrush : p.SurfaceAltBrush;
-                    BorderBrush = p.BorderBrush;
+                    BorderBrush = _isHovered && _isEnabledState
+                        ? new SolidColorBrush(Color.FromArgb(140, p.Accent.R, p.Accent.G, p.Accent.B))
+                        : p.BorderBrush;
                     BorderThickness = new Thickness(1);
                     fg = p.TextPrimaryBrush;
                     break;
@@ -186,6 +288,384 @@ namespace SentinelScan.UI.Controls
             if (_icon != null)
             {
                 _icon.Foreground = fg;
+            }
+        }
+    }
+
+    public sealed class ModernToggleSwitch : Border
+    {
+        private readonly Border _thumb;
+        private bool _isChecked;
+        private bool _isHovered;
+
+        public event EventHandler<bool>? Toggled;
+
+        public bool IsChecked
+        {
+            get => _isChecked;
+            set
+            {
+                if (_isChecked != value)
+                {
+                    _isChecked = value;
+                    UpdateAppearance();
+                }
+            }
+        }
+
+        public ModernToggleSwitch(bool initial = false)
+        {
+            _isChecked = initial;
+            Width = 46;
+            Height = 25;
+            CornerRadius = new CornerRadius(12.5);
+            BorderThickness = new Thickness(1);
+            Padding = new Thickness(3);
+            Cursor = new Cursor(StandardCursorType.Hand);
+            VerticalAlignment = VerticalAlignment.Center;
+            Transitions = UiAnim.CreateControlTransitions();
+
+            _thumb = new Border
+            {
+                Width = 17,
+                Height = 17,
+                CornerRadius = new CornerRadius(8.5),
+                Background = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Transitions = new Transitions
+                {
+                    new TransformOperationsTransition
+                    {
+                        Property = Visual.RenderTransformProperty,
+                        Duration = TimeSpan.FromMilliseconds(160),
+                        Easing = new CubicEaseOut()
+                    }
+                }
+            };
+
+            Child = _thumb;
+
+            PointerEntered += (_, _) =>
+            {
+                _isHovered = true;
+                UpdateAppearance();
+            };
+            PointerExited += (_, _) =>
+            {
+                _isHovered = false;
+                UpdateAppearance();
+            };
+            PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                {
+                    _isChecked = !_isChecked;
+                    UpdateAppearance();
+                    Toggled?.Invoke(this, _isChecked);
+                }
+            };
+
+            UpdateAppearance();
+        }
+
+        public void UpdateAppearance()
+        {
+            ThemePalette p = ThemeManager.Current;
+            _thumb.RenderTransform = TransformOperations.Parse(_isChecked ? "translateX(21px)" : "translateX(0px)");
+
+            if (_isChecked)
+            {
+                Background = _isHovered ? p.AccentHoverBrush : p.AccentBrush;
+                BorderBrush = p.AccentBrush;
+                _thumb.Background = Brushes.White;
+            }
+            else
+            {
+                Background = _isHovered ? p.SurfaceHoverBrush : p.SurfaceAltBrush;
+                BorderBrush = p.BorderBrush;
+                _thumb.Background = p.TextSecondaryBrush;
+            }
+        }
+    }
+
+    public sealed class SettingToggleCard : Border
+    {
+        private readonly Border _iconBox;
+        private readonly PathIcon _icon;
+        private readonly TextBlock _titleBlock;
+        private readonly TextBlock _descBlock;
+        private readonly ModernToggleSwitch _toggle;
+        private bool _isHovered;
+
+        public event EventHandler<bool>? Toggled;
+
+        public bool IsChecked
+        {
+            get => _toggle.IsChecked;
+            set => _toggle.IsChecked = value;
+        }
+
+        public SettingToggleCard(string title, string description, string iconSvg, bool initialState = false)
+        {
+            CornerRadius = new CornerRadius(10);
+            BorderThickness = new Thickness(1);
+            Padding = new Thickness(14, 12);
+            Cursor = new Cursor(StandardCursorType.Hand);
+            Transitions = UiAnim.CreateControlTransitions();
+
+            var grid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto")
+            };
+
+            _icon = SvgIcons.Create(iconSvg, 17, Brushes.White);
+            _iconBox = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(8),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 14, 0),
+                Child = _icon
+            };
+            Grid.SetColumn(_iconBox, 0);
+
+            var textStack = new StackPanel
+            {
+                Spacing = 3,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 14, 0)
+            };
+            _titleBlock = new TextBlock
+            {
+                Text = title,
+                FontSize = 13.5,
+                FontWeight = FontWeight.SemiBold
+            };
+            _descBlock = new TextBlock
+            {
+                Text = description,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap
+            };
+            textStack.Children.Add(_titleBlock);
+            textStack.Children.Add(_descBlock);
+            Grid.SetColumn(textStack, 1);
+
+            _toggle = new ModernToggleSwitch(initialState);
+            _toggle.Toggled += (_, val) =>
+            {
+                ApplyTheme(ThemeManager.Current);
+                Toggled?.Invoke(this, val);
+            };
+            Grid.SetColumn(_toggle, 2);
+
+            grid.Children.Add(_iconBox);
+            grid.Children.Add(textStack);
+            grid.Children.Add(_toggle);
+            Child = grid;
+
+            PointerEntered += (_, _) =>
+            {
+                _isHovered = true;
+                ApplyTheme(ThemeManager.Current);
+            };
+            PointerExited += (_, _) =>
+            {
+                _isHovered = false;
+                ApplyTheme(ThemeManager.Current);
+            };
+            PointerPressed += (_, e) =>
+            {
+                // Clicking anywhere on the card outside the switch also flips the switch smoothly
+                if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && e.Source != _toggle)
+                {
+                    bool insideToggle = false;
+                    if (e.Source is Visual v)
+                    {
+                        Visual? cur = v;
+                        while (cur != null)
+                        {
+                            if (ReferenceEquals(cur, _toggle))
+                            {
+                                insideToggle = true;
+                                break;
+                            }
+                            cur = cur.Parent as Visual;
+                        }
+                    }
+
+                    if (!insideToggle)
+                    {
+                        _toggle.IsChecked = !_toggle.IsChecked;
+                        ApplyTheme(ThemeManager.Current);
+                        Toggled?.Invoke(this, _toggle.IsChecked);
+                    }
+                }
+            };
+
+            ApplyTheme(ThemeManager.Current);
+        }
+
+        public void ApplyTheme(ThemePalette p)
+        {
+            Background = _isHovered ? p.SurfaceHoverBrush : p.SurfaceAltBrush;
+            BorderBrush = _toggle.IsChecked
+                ? new SolidColorBrush(Color.FromArgb(110, p.Accent.R, p.Accent.G, p.Accent.B))
+                : p.BorderBrush;
+
+            _iconBox.Background = _toggle.IsChecked
+                ? new SolidColorBrush(Color.FromArgb(42, p.Accent.R, p.Accent.G, p.Accent.B))
+                : p.SurfaceBrush;
+            _icon.Foreground = _toggle.IsChecked ? p.AccentBrush : p.TextMutedBrush;
+
+            _titleBlock.Foreground = p.TextPrimaryBrush;
+            _descBlock.Foreground = p.TextMutedBrush;
+            _toggle.UpdateAppearance();
+        }
+    }
+
+    public sealed class TabPillButton : Border
+    {
+        public string Key { get; }
+        private readonly PathIcon _icon;
+        private readonly TextBlock _titleBlock;
+        private readonly Border _countBadge;
+        private readonly TextBlock _countText;
+        private readonly Color? _accentOverride;
+        private bool _isSelected;
+        private bool _isHovered;
+
+        public event EventHandler<string>? Selected;
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                _isSelected = value;
+                RefreshAppearance();
+            }
+        }
+
+        public void SetCount(int count)
+        {
+            _countText.Text = count.ToString("N0");
+            RefreshAppearance();
+        }
+
+        public TabPillButton(string key, string title, string iconSvg, Color? accentOverride = null)
+        {
+            Key = key;
+            _accentOverride = accentOverride;
+            Height = 36;
+            CornerRadius = new CornerRadius(8);
+            BorderThickness = new Thickness(1);
+            Padding = new Thickness(13, 0);
+            Cursor = new Cursor(StandardCursorType.Hand);
+            RenderTransformOrigin = RelativePoint.Center;
+            RenderTransform = UiAnim.Identity;
+            Transitions = UiAnim.CreateControlTransitions();
+
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            _icon = SvgIcons.Create(iconSvg, 14, Brushes.White);
+            _titleBlock = new TextBlock
+            {
+                Text = title,
+                FontSize = 12.5,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            _countText = new TextBlock
+            {
+                Text = "0",
+                FontSize = 11,
+                FontWeight = FontWeight.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _countBadge = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(7, 1.5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = _countText
+            };
+
+            row.Children.Add(_icon);
+            row.Children.Add(_titleBlock);
+            row.Children.Add(_countBadge);
+            Child = row;
+
+            PointerEntered += (_, _) =>
+            {
+                _isHovered = true;
+                RenderTransform = UiAnim.Hover;
+                RefreshAppearance();
+            };
+            PointerExited += (_, _) =>
+            {
+                _isHovered = false;
+                RenderTransform = UiAnim.Identity;
+                RefreshAppearance();
+            };
+            PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                {
+                    RenderTransform = UiAnim.Pressed;
+                }
+            };
+            PointerReleased += (_, _) =>
+            {
+                RenderTransform = _isHovered ? UiAnim.Hover : UiAnim.Identity;
+                if (_isHovered)
+                {
+                    Selected?.Invoke(this, Key);
+                }
+            };
+
+            RefreshAppearance();
+        }
+
+        public void RefreshAppearance()
+        {
+            ThemePalette p = ThemeManager.Current;
+            Color activeColor = _accentOverride ?? p.Accent;
+
+            if (_isSelected)
+            {
+                Background = new SolidColorBrush(Color.FromArgb(42, activeColor.R, activeColor.G, activeColor.B));
+                BorderBrush = new SolidColorBrush(Color.FromArgb(185, activeColor.R, activeColor.G, activeColor.B));
+                _icon.Foreground = new SolidColorBrush(activeColor);
+                _titleBlock.Foreground = p.TextPrimaryBrush;
+                _countBadge.Background = new SolidColorBrush(activeColor);
+                _countText.Foreground = Brushes.White;
+            }
+            else if (_isHovered)
+            {
+                Background = p.SurfaceHoverBrush;
+                BorderBrush = p.BorderBrush;
+                _icon.Foreground = p.TextSecondaryBrush;
+                _titleBlock.Foreground = p.TextPrimaryBrush;
+                _countBadge.Background = p.SurfaceBrush;
+                _countText.Foreground = p.TextSecondaryBrush;
+            }
+            else
+            {
+                Background = p.SurfaceBrush;
+                BorderBrush = p.BorderBrush;
+                _icon.Foreground = p.TextMutedBrush;
+                _titleBlock.Foreground = p.TextSecondaryBrush;
+                _countBadge.Background = p.SurfaceAltBrush;
+                _countText.Foreground = p.TextMutedBrush;
             }
         }
     }
@@ -219,14 +699,16 @@ namespace SentinelScan.UI.Controls
             }
         }
 
-        public StatCardWidget(string title, string value, StatStripeKind stripeKind, double width = 186)
+        public StatCardWidget(string title, string value, StatStripeKind stripeKind, double width = 188)
         {
             _stripeKind = stripeKind;
             Width = width;
             Height = 96;
-            CornerRadius = new CornerRadius(8);
+            CornerRadius = new CornerRadius(10);
             BorderThickness = new Thickness(1);
             ClipToBounds = true;
+            RenderTransform = UiAnim.CardRest;
+            Transitions = UiAnim.CreateControlTransitions();
 
             var grid = new Grid
             {
@@ -263,6 +745,9 @@ namespace SentinelScan.UI.Controls
             grid.Children.Add(_stripe);
             grid.Children.Add(content);
             Child = grid;
+
+            PointerEntered += (_, _) => RenderTransform = UiAnim.CardLift;
+            PointerExited += (_, _) => RenderTransform = UiAnim.CardRest;
 
             ApplyTheme(ThemeManager.Current);
         }
@@ -308,6 +793,8 @@ namespace SentinelScan.UI.Controls
             BorderThickness = new Thickness(1);
             Padding = new Thickness(16, 14);
             Margin = new Thickness(0, 0, 14, 14);
+            RenderTransform = UiAnim.CardRest;
+            Transitions = UiAnim.CreateControlTransitions();
 
             long safeTotal = Math.Max(1L, totalBytes);
             double totalGb = safeTotal / (1024.0 * 1024.0 * 1024.0);
@@ -316,7 +803,6 @@ namespace SentinelScan.UI.Controls
 
             var rootStack = new StackPanel { Spacing = 11 };
 
-            // Top row: Disk icon + Drive Name + Subtitle
             var topRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -342,7 +828,6 @@ namespace SentinelScan.UI.Controls
             topRow.Children.Add(_diskIcon);
             topRow.Children.Add(titleStack);
 
-            // Progress bar
             _barTrack = new Border
             {
                 Height = 8,
@@ -360,7 +845,6 @@ namespace SentinelScan.UI.Controls
             };
             _barTrack.Child = _barFill;
 
-            // Usage text row
             var usageGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("*,Auto")
@@ -381,7 +865,6 @@ namespace SentinelScan.UI.Controls
             usageGrid.Children.Add(_usageLeft);
             usageGrid.Children.Add(_usageRight);
 
-            // Bottom buttons
             var btnGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto")
@@ -403,6 +886,10 @@ namespace SentinelScan.UI.Controls
             rootStack.Children.Add(btnGrid);
 
             Child = rootStack;
+
+            PointerEntered += (_, _) => RenderTransform = UiAnim.CardLift;
+            PointerExited += (_, _) => RenderTransform = UiAnim.CardRest;
+
             ApplyTheme(ThemeManager.Current);
         }
 
@@ -429,9 +916,11 @@ namespace SentinelScan.UI.Controls
         private readonly PathIcon _icon;
         private readonly TextBlock _label;
         private readonly Border _leftPill;
+        private readonly Border _bottomPill;
         private bool _isSelected;
         private bool _isHovered;
         private bool _compact;
+        private bool _isHorizontalBar;
 
         public event EventHandler<string>? Selected;
 
@@ -458,17 +947,35 @@ namespace SentinelScan.UI.Controls
             }
         }
 
+        public bool IsHorizontalBar
+        {
+            get => _isHorizontalBar;
+            set
+            {
+                _isHorizontalBar = value;
+                RefreshAppearance();
+            }
+        }
+
         public NavRailButton(string pageKey, string title, string iconSvg)
         {
             PageKey = pageKey;
             _iconSvg = iconSvg;
-            Height = 40;
+            Height = 38;
             CornerRadius = new CornerRadius(8);
             Padding = new Thickness(12, 0);
             Cursor = new Cursor(StandardCursorType.Hand);
+            RenderTransformOrigin = RelativePoint.Center;
+            RenderTransform = UiAnim.Identity;
+            Transitions = UiAnim.CreateControlTransitions();
             ToolTip.SetTip(this, title);
 
-            var grid = new Grid
+            var outer = new Grid
+            {
+                RowDefinitions = new RowDefinitions("*,Auto")
+            };
+
+            var rowGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("Auto,*")
             };
@@ -476,10 +983,10 @@ namespace SentinelScan.UI.Controls
             _leftPill = new Border
             {
                 Width = 3,
-                Height = 20,
+                Height = 18,
                 CornerRadius = new CornerRadius(1.5),
                 Background = Brushes.White,
-                Margin = new Thickness(-6, 0, 8, 0),
+                Margin = new Thickness(-5, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsVisible = false
             };
@@ -487,15 +994,16 @@ namespace SentinelScan.UI.Controls
             var contentRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 12,
+                Spacing = 10,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            _icon = SvgIcons.Create(_iconSvg, 16, Brushes.White);
+            _icon = SvgIcons.Create(_iconSvg, 15.5, Brushes.White);
             _label = new TextBlock
             {
                 Text = title,
-                FontSize = 13.5,
+                FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
@@ -504,24 +1012,49 @@ namespace SentinelScan.UI.Controls
 
             Grid.SetColumn(_leftPill, 0);
             Grid.SetColumn(contentRow, 1);
-            grid.Children.Add(_leftPill);
-            grid.Children.Add(contentRow);
+            rowGrid.Children.Add(_leftPill);
+            rowGrid.Children.Add(contentRow);
+            Grid.SetRow(rowGrid, 0);
 
-            Child = grid;
+            _bottomPill = new Border
+            {
+                Width = 22,
+                Height = 2.5,
+                CornerRadius = new CornerRadius(1.5),
+                Background = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 2),
+                IsVisible = false
+            };
+            Grid.SetRow(_bottomPill, 1);
+
+            outer.Children.Add(rowGrid);
+            outer.Children.Add(_bottomPill);
+            Child = outer;
 
             PointerEntered += (_, _) =>
             {
                 _isHovered = true;
+                RenderTransform = UiAnim.Hover;
                 RefreshAppearance();
             };
             PointerExited += (_, _) =>
             {
                 _isHovered = false;
+                RenderTransform = UiAnim.Identity;
                 RefreshAppearance();
             };
             PointerPressed += (_, e) =>
             {
                 if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                {
+                    RenderTransform = UiAnim.Pressed;
+                }
+            };
+            PointerReleased += (_, _) =>
+            {
+                RenderTransform = _isHovered ? UiAnim.Hover : UiAnim.Identity;
+                if (_isHovered)
                 {
                     Selected?.Invoke(this, PageKey);
                 }
@@ -533,7 +1066,8 @@ namespace SentinelScan.UI.Controls
         public void RefreshAppearance()
         {
             ThemePalette p = ThemeManager.Current;
-            _leftPill.IsVisible = _isSelected && !_compact;
+            _leftPill.IsVisible = _isSelected && !_compact && !_isHorizontalBar;
+            _bottomPill.IsVisible = _isSelected && _isHorizontalBar;
 
             if (_isSelected)
             {

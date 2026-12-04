@@ -108,6 +108,13 @@ namespace SentinelScan.UI.Views
                     _ => p.Success
                 };
 
+                string icon = e.RiskScore switch
+                {
+                    "High" => SvgIcons.ShieldAlert,
+                    "Medium" => SvgIcons.WarningTriangle,
+                    _ => SvgIcons.ShieldCheck
+                };
+
                 _table.AddRow(
                     e,
                     new[]
@@ -118,7 +125,8 @@ namespace SentinelScan.UI.Views
                         e.Source,
                         e.Command
                     },
-                    badge);
+                    badge,
+                    firstCellIconSvg: icon);
             }
 
             StatusMessageChanged?.Invoke(this, $"Inspected {entries.Count} startup entries.");

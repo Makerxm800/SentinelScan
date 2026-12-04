@@ -149,18 +149,26 @@ namespace SentinelScan.UI.Views
                     _ => p.Success
                 };
 
+                string icon = proc.RiskLevel switch
+                {
+                    "Elevated" => SvgIcons.ShieldAlert,
+                    "Review" => SvgIcons.WarningTriangle,
+                    _ => SvgIcons.ShieldCheck
+                };
+
                 _table.AddRow(
                     proc,
                     new[]
                     {
-                        proc.RiskLevel,
+                        proc.RiskLevel.ToUpperInvariant(),
                         proc.Pid.ToString(),
                         proc.ProcessName,
                         $"{proc.MemoryMb:F1} MB",
                         proc.ThreadCount.ToString(),
                         proc.ExecutablePath
                     },
-                    badge);
+                    badge,
+                    firstCellIconSvg: icon);
             }
         }
 

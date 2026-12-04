@@ -2,9 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Media.Transformation;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using SentinelScan.Models;
@@ -35,14 +40,19 @@ namespace SentinelScan.UI
         private readonly ComboBox _themeCombo;
         private readonly ActionButton _updateHeaderBtn;
         private readonly ActionButton _layoutBtn;
+        private readonly Flyout _layoutFlyout;
         private readonly ActionButton _settingsBtn;
 
         private readonly Border _sidebarBorder;
         private readonly StackPanel _sidebarStack;
         private readonly Border _topbarBorder;
         private readonly WrapPanel _topbarWrap;
+        private readonly Border _bottomDockHost;
+        private readonly Border _bottomDockPill;
+        private readonly WrapPanel _bottomDockWrap;
 
         private readonly Border _contentHost;
+        private readonly Border _animatedPageWrapper;
 
         private readonly Border _statusBorder;
         private readonly TextBlock _statusLeftText;
@@ -54,7 +64,6 @@ namespace SentinelScan.UI
         private readonly DashboardView _dashboardView;
         private readonly ScanView _scanView;
         private readonly AboutView _aboutView;
-        private readonly SettingsView _settingsView;
 
         private string _activePageKey = string.Empty;
         private bool _suppressThemeComboEvent;
@@ -64,7 +73,7 @@ namespace SentinelScan.UI
             _store = new AppDataStore();
             _definitions = new DefinitionsService(_store);
             _quarantine = new QuarantineService(_store);
-            _scanner = new HeuristicScannerService(_store, _definitions);
+            _scanner = new HeuristicScannerService(_store, _definitions, _quarantine);
             _realtimeMonitor = new RealtimeMonitorService(_store, _scanner, _quarantine);
             _processInspector = new ProcessInspectorService();
             _startupInspector = new StartupInspectorService(_store);
@@ -75,15 +84,16 @@ namespace SentinelScan.UI
             ThemeManager.SetTheme(_store.Settings.ThemeName);
 
             Title = $"SentinelScan v{UpdateCheckerService.CurrentVersionString}";
-            Width = 1296;
-            Height = 836;
-            MinWidth = 1040;
-            MinHeight = 680;
+            Icon = AppIconLoader.GetWindowIcon();
+            Width = 1320;
+            Height = 848;
+            MinWidth = 1080;
+            MinHeight = 690;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
             var rootGrid = new Grid
             {
-                RowDefinitions = new RowDefinitions("68,Auto,*,28")
+                RowDefinitions = new RowDefinitions("68,Auto,*,Auto,28")
             };
 
             // 1. Header Bar
@@ -96,17 +106,38 @@ namespace SentinelScan.UI
             var brandRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 14,
+                Spacing = 13,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            _logoBadge = new Border
+            Bitmap? brandBitmap = AppIconLoader.GetBrandBitmap();
+            if (brandBitmap != null)
             {
-                Width = 42,
-                Height = 42,
-                CornerRadius = new CornerRadius(10),
-                Child = SvgIcons.Create(SvgIcons.Shield, 22, Brushes.White)
-            };
+                _logoBadge = new Border
+                {
+                    Width = 42,
+                    Height = 42,
+                    CornerRadius = new CornerRadius(10),
+                    ClipToBounds = true,
+                    Child = new Image
+                    {
+                        Source = brandBitmap,
+                        Width = 42,
+                        Height = 42,
+                        Stretch = Stretch.UniformToFill
+                    }
+                };
+            }
+            else
+            {
+                _logoBadge = new Border
+                {
+                    Width = 42,
+                    Height = 42,
+                    CornerRadius = new CornerRadius(10),
+                    Child = SvgIcons.Create(SvgIcons.ShieldCheck, 22, Brushes.White)
+                };
+            }
 
             var brandTitles = new StackPanel
             {
@@ -121,7 +152,7 @@ namespace SentinelScan.UI
             };
             _appSubtitleText = new TextBlock
             {
-                Text = $"v{UpdateCheckerService.CurrentVersionString} · offline heuristic scanner",
+                Text = $"v{UpdateCheckerService.CurrentVersionString} · offline heuristic security suite",
                 FontSize = 11.5
             };
             brandTitles.Children.Add(_appTitleText);
@@ -142,7 +173,7 @@ namespace SentinelScan.UI
             {
                 Width = 148,
                 Height = 36,
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(8),
                 ItemsSource = ThemeManager.ThemeNames,
                 SelectedItem = ThemeManager.Current.Name
             };
@@ -157,17 +188,26 @@ namespace SentinelScan.UI
                 }
             };
 
-            _updateHeaderBtn = new ActionButton(string.Empty, SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 38, 36, 7);
+            _updateHeaderBtn = new ActionButton(string.Empty, SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 38, 36, 8);
             ToolTip.SetTip(_updateHeaderBtn, "Check for Updates");
             _updateHeaderBtn.Clicked += async (_, _) => await TriggerInteractiveUpdateCheckAsync();
 
-            _layoutBtn = new ActionButton(string.Empty, SvgIcons.Hamburger, ActionButtonStyle.Surface, 38, 36, 7);
-            ToolTip.SetTip(_layoutBtn, "Switch navigation layout (Sidebar / Compact / Topbar)");
-            _layoutBtn.Clicked += (_, _) => CycleLayoutMode();
+            _layoutBtn = new ActionButton("Layout", SvgIcons.LayoutSidebar, ActionButtonStyle.Surface, 94, 36, 8);
+            ToolTip.SetTip(_layoutBtn, "Choose navigation menu layout (Sidebar, Compact Rail, Top Bar, Bottom Dock)");
+            _layoutFlyout = LayoutPickerPopup.Create(
+                () => _store.Settings.Layout,
+                chosen =>
+                {
+                    _store.Settings.Layout = chosen;
+                    _store.SaveSettings();
+                    ApplyLayoutMode(chosen);
+                });
+            FlyoutBase.SetAttachedFlyout(_layoutBtn, _layoutFlyout);
+            _layoutBtn.Clicked += (_, _) => FlyoutBase.ShowAttachedFlyout(_layoutBtn);
 
-            _settingsBtn = new ActionButton(string.Empty, SvgIcons.Gear, ActionButtonStyle.Surface, 38, 36, 7);
-            ToolTip.SetTip(_settingsBtn, "Settings");
-            _settingsBtn.Clicked += (_, _) => NavigateTo("Settings");
+            _settingsBtn = new ActionButton("Settings", SvgIcons.Gear, ActionButtonStyle.Surface, 106, 36, 8);
+            ToolTip.SetTip(_settingsBtn, "Open Settings Popup");
+            _settingsBtn.Clicked += async (_, _) => await OpenSettingsPopupAsync();
 
             rightHeaderControls.Children.Add(_themeCombo);
             rightHeaderControls.Children.Add(_updateHeaderBtn);
@@ -199,7 +239,7 @@ namespace SentinelScan.UI
             };
             Grid.SetRow(_topbarBorder, 1);
 
-            // 3. Body Grid (Left Sidebar + Content Host)
+            // 3. Body Grid (Left Sidebar + Smooth Animated Content Host)
             var bodyGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("Auto,*")
@@ -213,18 +253,64 @@ namespace SentinelScan.UI
             _sidebarBorder = new Border
             {
                 Width = 212,
+                BorderThickness = new Thickness(0, 0, 1, 0),
                 Child = new ScrollViewer { Content = _sidebarStack }
             };
             Grid.SetColumn(_sidebarBorder, 0);
 
-            _contentHost = new Border();
+            _animatedPageWrapper = new Border
+            {
+                Transitions = new Transitions
+                {
+                    new DoubleTransition
+                    {
+                        Property = Visual.OpacityProperty,
+                        Duration = TimeSpan.FromMilliseconds(175),
+                        Easing = new CubicEaseOut()
+                    },
+                    new TransformOperationsTransition
+                    {
+                        Property = Visual.RenderTransformProperty,
+                        Duration = TimeSpan.FromMilliseconds(185),
+                        Easing = new CubicEaseOut()
+                    }
+                }
+            };
+
+            _contentHost = new Border
+            {
+                ClipToBounds = true,
+                Child = _animatedPageWrapper
+            };
             Grid.SetColumn(_contentHost, 1);
 
             bodyGrid.Children.Add(_sidebarBorder);
             bodyGrid.Children.Add(_contentHost);
             Grid.SetRow(bodyGrid, 2);
 
-            // 4. Bottom Status Bar
+            // 4. Optional Bottom Floating Dock Navigation
+            _bottomDockWrap = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            _bottomDockPill = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5),
+                Margin = new Thickness(16, 4, 16, 8),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = _bottomDockWrap
+            };
+            _bottomDockHost = new Border
+            {
+                IsVisible = false,
+                Child = _bottomDockPill
+            };
+            Grid.SetRow(_bottomDockHost, 3);
+
+            // 5. Bottom Status Bar
             var statusGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("*,Auto"),
@@ -238,7 +324,7 @@ namespace SentinelScan.UI
             };
             _statusRightText = new TextBlock
             {
-                Text = "Layout: sidebar",
+                Text = "Layout: Left Sidebar",
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -252,21 +338,22 @@ namespace SentinelScan.UI
                 BorderThickness = new Thickness(0, 1, 0, 0),
                 Child = statusGrid
             };
-            Grid.SetRow(_statusBorder, 3);
+            Grid.SetRow(_statusBorder, 4);
 
             rootGrid.Children.Add(_headerBorder);
             rootGrid.Children.Add(_topbarBorder);
             rootGrid.Children.Add(bodyGrid);
+            rootGrid.Children.Add(_bottomDockHost);
             rootGrid.Children.Add(_statusBorder);
 
             Content = rootGrid;
 
             CreateNavigationButtons();
 
-            // Views
+            // Views (Settings is now a modal popup window rather than a tab!)
             _dashboardView = new DashboardView(_store, _quarantine);
             _scanView = new ScanView(_store, _scanner, _quarantine, _definitions);
-            var realtimeView = new RealtimeView(_store, _realtimeMonitor);
+            var realtimeView = new RealtimeView(_store, _realtimeMonitor, _quarantine);
             var processesView = new ProcessesView(_processInspector);
             var quarantineView = new QuarantineView(_quarantine);
             var shredderView = new ShredderView(_shredder);
@@ -275,7 +362,6 @@ namespace SentinelScan.UI
             var historyView = new HistoryView(_store);
             var definitionsView = new DefinitionsView(_definitions);
             _aboutView = new AboutView(_store, _updateChecker);
-            _settingsView = new SettingsView(_store);
 
             _views["Dashboard"] = _dashboardView;
             _views["Scan"] = _scanView;
@@ -288,7 +374,6 @@ namespace SentinelScan.UI
             _views["History"] = historyView;
             _views["Definitions"] = definitionsView;
             _views["About"] = _aboutView;
-            _views["Settings"] = _settingsView;
 
             // Wire cross-view events
             _dashboardView.StartScanModeRequested += (_, mode) =>
@@ -331,13 +416,6 @@ namespace SentinelScan.UI
             definitionsView.StatusMessageChanged += (_, msg) => SetStatusText(msg);
             _aboutView.StatusMessageChanged += (_, msg) => SetStatusText(msg);
 
-            _settingsView.StatusMessageChanged += (_, msg) => SetStatusText(msg);
-            _settingsView.CheckUpdatesRequested += async (_, _) => await TriggerInteractiveUpdateCheckAsync();
-            _settingsView.SettingsApplied += (_, _) =>
-            {
-                ApplyLayoutMode(_store.Settings.Layout);
-            };
-
             ThemeManager.ThemeChanged += OnGlobalThemeChanged;
             Opened += OnWindowOpened;
             Closed += OnWindowClosed;
@@ -349,6 +427,15 @@ namespace SentinelScan.UI
 
         private async void OnWindowOpened(object? sender, EventArgs e)
         {
+            if (_store.Settings.AutoStartRealtimeShield && !_realtimeMonitor.IsRunning)
+            {
+                _realtimeMonitor.Start();
+                if (_realtimeMonitor.IsRunning)
+                {
+                    SetStatusText($"Real-time Folder Shield active — protecting {_realtimeMonitor.WatchedFolderCount} folder(s).");
+                }
+            }
+
             if (_store.Settings.CheckUpdatesOnStartup)
             {
                 UpdateCheckResult res = await _updateChecker.CheckForUpdatesAsync();
@@ -393,6 +480,12 @@ namespace SentinelScan.UI
 
         public void NavigateTo(string pageKey)
         {
+            if (string.Equals(pageKey, "Settings", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = OpenSettingsPopupAsync();
+                return;
+            }
+
             if (!_views.TryGetValue(pageKey, out ThemedViewBase? view))
             {
                 return;
@@ -403,13 +496,33 @@ namespace SentinelScan.UI
                 btn.IsSelected = string.Equals(btn.PageKey, pageKey, StringComparison.OrdinalIgnoreCase);
             }
 
-            if (!string.Equals(_activePageKey, pageKey, StringComparison.OrdinalIgnoreCase) || _contentHost.Child == null)
+            if (!string.Equals(_activePageKey, pageKey, StringComparison.OrdinalIgnoreCase) || _animatedPageWrapper.Child == null)
             {
                 _activePageKey = pageKey;
-                _contentHost.Child = view;
+                _animatedPageWrapper.Opacity = 0.0;
+                _animatedPageWrapper.RenderTransform = TransformOperations.Parse("translateY(7px)");
+                _animatedPageWrapper.Child = view;
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _animatedPageWrapper.Opacity = 1.0;
+                    _animatedPageWrapper.RenderTransform = TransformOperations.Parse("translateY(0px)");
+                });
             }
 
             view.OnNavigatedTo();
+        }
+
+        private async Task OpenSettingsPopupAsync()
+        {
+            var popup = new SettingsPopupWindow(_store, _realtimeMonitor);
+            popup.SettingsSaved += (_, _) =>
+            {
+                ApplyLayoutMode(_store.Settings.Layout);
+                SetStatusText("Settings saved and applied.");
+            };
+            popup.CheckUpdatesRequested += async (_, _) => await TriggerInteractiveUpdateCheckAsync();
+            await popup.ShowDialog(this);
         }
 
         private async Task TriggerInteractiveUpdateCheckAsync()
@@ -418,68 +531,67 @@ namespace SentinelScan.UI
             await _aboutView.RunUpdateCheckAsync(showPopup: true);
         }
 
-        private void CycleLayoutMode()
-        {
-            LayoutMode next = _store.Settings.Layout switch
-            {
-                LayoutMode.Sidebar => LayoutMode.Compact,
-                LayoutMode.Compact => LayoutMode.Topbar,
-                _ => LayoutMode.Sidebar
-            };
-
-            _store.Settings.Layout = next;
-            _store.SaveSettings();
-            ApplyLayoutMode(next);
-        }
-
         private void ApplyLayoutMode(LayoutMode mode)
         {
             _sidebarStack.Children.Clear();
             _topbarWrap.Children.Clear();
+            _bottomDockWrap.Children.Clear();
 
-            if (mode == LayoutMode.Topbar)
+            _sidebarBorder.IsVisible = false;
+            _topbarBorder.IsVisible = false;
+            _bottomDockHost.IsVisible = false;
+
+            switch (mode)
             {
-                _sidebarBorder.IsVisible = false;
-                _topbarBorder.IsVisible = true;
+                case LayoutMode.Topbar:
+                    _topbarBorder.IsVisible = true;
+                    foreach (NavRailButton btn in _navButtons)
+                    {
+                        btn.IsCompact = false;
+                        btn.IsHorizontalBar = true;
+                        btn.Margin = new Thickness(0, 0, 6, 3);
+                        _topbarWrap.Children.Add(btn);
+                    }
+                    _statusRightText.Text = "Layout: Top Tab Bar";
+                    break;
 
-                foreach (NavRailButton btn in _navButtons)
-                {
-                    btn.IsCompact = false;
-                    btn.Margin = new Thickness(0, 0, 6, 4);
-                    _topbarWrap.Children.Add(btn);
-                }
+                case LayoutMode.BottomDock:
+                    _bottomDockHost.IsVisible = true;
+                    foreach (NavRailButton btn in _navButtons)
+                    {
+                        btn.IsCompact = false;
+                        btn.IsHorizontalBar = true;
+                        btn.Margin = new Thickness(2, 0);
+                        _bottomDockWrap.Children.Add(btn);
+                    }
+                    _statusRightText.Text = "Layout: Bottom Dock";
+                    break;
 
-                _statusRightText.Text = "Layout: topbar";
-            }
-            else if (mode == LayoutMode.Compact)
-            {
-                _topbarBorder.IsVisible = false;
-                _sidebarBorder.IsVisible = true;
-                _sidebarBorder.Width = 68;
+                case LayoutMode.Compact:
+                    _sidebarBorder.IsVisible = true;
+                    _sidebarBorder.Width = 68;
+                    foreach (NavRailButton btn in _navButtons)
+                    {
+                        btn.IsCompact = true;
+                        btn.IsHorizontalBar = false;
+                        btn.Margin = new Thickness(0);
+                        _sidebarStack.Children.Add(btn);
+                    }
+                    _statusRightText.Text = "Layout: Compact Rail";
+                    break;
 
-                foreach (NavRailButton btn in _navButtons)
-                {
-                    btn.IsCompact = true;
-                    btn.Margin = new Thickness(0);
-                    _sidebarStack.Children.Add(btn);
-                }
-
-                _statusRightText.Text = "Layout: compact";
-            }
-            else
-            {
-                _topbarBorder.IsVisible = false;
-                _sidebarBorder.IsVisible = true;
-                _sidebarBorder.Width = 212;
-
-                foreach (NavRailButton btn in _navButtons)
-                {
-                    btn.IsCompact = false;
-                    btn.Margin = new Thickness(0);
-                    _sidebarStack.Children.Add(btn);
-                }
-
-                _statusRightText.Text = "Layout: sidebar";
+                default:
+                    _sidebarBorder.IsVisible = true;
+                    _sidebarBorder.Width = 212;
+                    foreach (NavRailButton btn in _navButtons)
+                    {
+                        btn.IsCompact = false;
+                        btn.IsHorizontalBar = false;
+                        btn.Margin = new Thickness(0);
+                        _sidebarStack.Children.Add(btn);
+                    }
+                    _statusRightText.Text = "Layout: Left Sidebar";
+                    break;
             }
         }
 
@@ -510,13 +622,20 @@ namespace SentinelScan.UI
             Background = p.BgPrimaryBrush;
             _headerBorder.Background = p.BgHeaderBrush;
             _headerBorder.BorderBrush = p.BorderBrush;
-            _logoBadge.Background = p.AccentBrush;
+            if (AppIconLoader.GetBrandBitmap() == null)
+            {
+                _logoBadge.Background = p.AccentBrush;
+            }
             _appTitleText.Foreground = p.TextPrimaryBrush;
             _appSubtitleText.Foreground = p.TextMutedBrush;
 
             _sidebarBorder.Background = p.BgSidebarBrush;
+            _sidebarBorder.BorderBrush = p.BorderBrush;
             _topbarBorder.Background = p.BgSidebarBrush;
             _topbarBorder.BorderBrush = p.BorderBrush;
+            _bottomDockHost.Background = p.BgPrimaryBrush;
+            _bottomDockPill.Background = p.SurfaceBrush;
+            _bottomDockPill.BorderBrush = p.BorderBrush;
             _contentHost.Background = p.BgPrimaryBrush;
 
             _statusBorder.Background = p.BgStatusBrush;

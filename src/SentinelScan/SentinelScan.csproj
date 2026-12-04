@@ -9,13 +9,18 @@
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <AssemblyName>SentinelScan</AssemblyName>
     <RootNamespace>SentinelScan</RootNamespace>
-    <Version>6.2.0</Version>
-    <AssemblyVersion>6.2.0.0</AssemblyVersion>
-    <FileVersion>6.2.0.0</FileVersion>
+    <ApplicationIcon>Assets/SentinelScan.ico</ApplicationIcon>
+    <Version>6.3.0</Version>
+    <AssemblyVersion>6.3.0.0</AssemblyVersion>
+    <FileVersion>6.3.0.0</FileVersion>
     <Product>SentinelScan</Product>
     <Company>SentinelScan Open Source</Company>
     <Description>Modern standalone Windows &amp; macOS heuristic security scanner, quarantine vault, and system inspector.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/SentinelScan.png" LogicalName="SentinelScan.Icon.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.2.3" />

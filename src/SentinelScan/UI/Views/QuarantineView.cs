@@ -116,7 +116,8 @@ namespace SentinelScan.UI.Views
                             item.OriginalPath,
                             item.Sha256
                         },
-                        badge);
+                        badge,
+                        firstCellIconSvg: SvgIcons.Quarantine);
                 }
             });
         }

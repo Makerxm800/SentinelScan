@@ -1,7 +1,7 @@
 {
-  "version": "6.2.0",
-  "tag": "v6.2.0",
-  "releasedUtc": "2026-12-04T00:00:00Z",
+  "version": "6.3.0",
+  "tag": "v6.3.0",
+  "releasedUtc": "2026-12-04T17:00:00Z",
   "releaseUrl": "https://github.com/Makerxm800/SentinelScan/releases/latest",
-  "notes": "SentinelScan v6.2.0 — Built on .NET 10 with modern hardware-accelerated Avalonia UI. Standalone single-file Windows .exe and native macOS .app bundles included — no SDK installation needed."
+  "notes": "SentinelScan v6.3.0 — Real native app icon (.ico & .icns), smooth GPU button/card/view animations, modal Settings popup with smart antivirus toggles, visual layout switcher popup, and redesigned 3-tab Scanned Files & Forensic Risk Inspector."
 }
