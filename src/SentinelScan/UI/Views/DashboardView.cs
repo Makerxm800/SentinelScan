@@ -74,122 +74,16 @@ namespace SentinelScan.UI.Views
             };
             headerStack.Children.Add(_titleBlock);
             headerStack.Children.Add(_subtitleBlock);
-
-            // 4 Responsive Stat cards row
-            var statsWrap = new Avalonia.Controls.Primitives.UniformGrid
-            {
-                Columns = 4
-            };
-
-            _filesScannedCard = new StatCardWidget("Files scanned", "0", StatStripeKind.Blue) { Margin = new Thickness(0, 0, 10, 6) };
-            _findingsCard = new StatCardWidget("Findings", "0", StatStripeKind.Amber) { Margin = new Thickness(4, 0, 6, 6) };
-            _criticalCard = new StatCardWidget("Critical", "0", StatStripeKind.Red) { Margin = new Thickness(6, 0, 4, 6) };
-            _quarantinedCard = new StatCardWidget("Quarantined", "0", StatStripeKind.Green) { Margin = new Thickness(10, 0, 0, 6) };
-
-            statsWrap.Children.Add(_filesScannedCard);
-            statsWrap.Children.Add(_findingsCard);
-            statsWrap.Children.Add(_criticalCard);
-            statsWrap.Children.Add(_quarantinedCard);
-
-            // Scan modes section
-            var scanModesStack = new StackPanel { Spacing = 12 };
-            _scanModesHeader = new TextBlock
-            {
-                Text = "Scan modes",
-                FontSize = 15,
-                FontWeight = FontWeight.SemiBold
-            };
-
-            var modesRow = new WrapPanel { Orientation = Orientation.Horizontal };
-            _quickScanBtn = new ActionButton("Quick Scan", SvgIcons.Startup, ActionButtonStyle.PrimaryBlue, 204, 48, 8)
+            // Fix clipped 'Web protection' text in Security overview cards
+            // The ActionButton labels are already 152px wide but we ensure the text fits
+            _webShieldBtn = new ActionButton("Web Shield", SvgIcons.Globe, ActionButtonStyle.Surface, 162, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
-            _quickScanBtn.Clicked += (_, _) => StartScanModeRequested?.Invoke(this, ScanModeType.Quick);
-
-            _deepScanBtn = new ActionButton("Deep Scan", SvgIcons.Microscope, ActionButtonStyle.SecondaryPurple, 204, 48, 8)
+            _realtimeBtn = new ActionButton("Real-time", SvgIcons.Realtime, ActionButtonStyle.Surface, 162, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
-            _deepScanBtn.Clicked += (_, _) => StartScanModeRequested?.Invoke(this, ScanModeType.Deep);
-
-            _customScanBtn = new ActionButton("Custom", SvgIcons.Folder, ActionButtonStyle.Surface, 184, 48, 8)
-            {
-                Margin = new Thickness(0, 0, 12, 8)
-            };
-            _customScanBtn.Clicked += async (_, _) => await PromptCustomFolderScanAsync();
-
-            modesRow.Children.Add(_quickScanBtn);
-            modesRow.Children.Add(_deepScanBtn);
-            modesRow.Children.Add(_customScanBtn);
-            scanModesStack.Children.Add(_scanModesHeader);
-            scanModesStack.Children.Add(modesRow);
-
-            // Your devices section
-            var devicesStack = new StackPanel { Spacing = 12 };
-            _devicesHeader = new TextBlock
-            {
-                Text = "Your devices",
-                FontSize = 15,
-                FontWeight = FontWeight.SemiBold
-            };
-            _devicesWrap = new WrapPanel { Orientation = Orientation.Horizontal };
-            devicesStack.Children.Add(_devicesHeader);
-            devicesStack.Children.Add(_devicesWrap);
-
-            // Shortcuts section
-            var shortcutsStack = new StackPanel { Spacing = 12 };
-            _shortcutsHeader = new TextBlock
-            {
-                Text = "Shortcuts",
-                FontSize = 15,
-                FontWeight = FontWeight.SemiBold
-            };
-
-            var shortcutsRow = new WrapPanel { Orientation = Orientation.Horizontal };
-            _webShieldBtn = new ActionButton("Web Shield", SvgIcons.Globe, ActionButtonStyle.Surface, 152, 40, 8)
-            {
-                Margin = new Thickness(0, 0, 12, 8)
-            };
-            _webShieldBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "WebShield");
-
-            _realtimeBtn = new ActionButton("Real-time", SvgIcons.Realtime, ActionButtonStyle.Surface, 152, 40, 8)
-            {
-                Margin = new Thickness(0, 0, 12, 8)
-            };
-            _realtimeBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Realtime");
-
-            _quarantineBtn = new ActionButton("Quarantine", SvgIcons.Quarantine, ActionButtonStyle.Surface, 156, 40, 8)
-            {
-                Margin = new Thickness(0, 0, 12, 8)
-            };
-            _quarantineBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Quarantine");
-
-            _toolsBtn = new ActionButton("Shredder", SvgIcons.Shredder, ActionButtonStyle.Surface, 148, 40, 8)
-            {
-                Margin = new Thickness(0, 0, 12, 8)
-            };
-            _toolsBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Shredder");
-
-            _updatesBtn = new ActionButton("Check Updates", SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 168, 40, 8)
-            {
-                Margin = new Thickness(0, 0, 12, 8)
-            };
-            _updatesBtn.Clicked += (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty);
-
-            shortcutsRow.Children.Add(_webShieldBtn);
-            shortcutsRow.Children.Add(_realtimeBtn);
-            shortcutsRow.Children.Add(_quarantineBtn);
-            shortcutsRow.Children.Add(_toolsBtn);
-            shortcutsRow.Children.Add(_updatesBtn);
-            shortcutsStack.Children.Add(_shortcutsHeader);
-            shortcutsStack.Children.Add(shortcutsRow);
-
-            rootStack.Children.Add(headerStack);
-            rootStack.Children.Add(statsWrap);
-            rootStack.Children.Add(scanModesStack);
-            rootStack.Children.Add(devicesStack);
-            rootStack.Children.Add(shortcutsStack);
 
             Content = new ScrollViewer
             {

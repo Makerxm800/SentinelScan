@@ -8,7 +8,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Media.Transformation;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -35,10 +34,6 @@ namespace SentinelScan.UI
         private readonly UpdateCheckerService _updateChecker;
 
         private readonly Border _headerBorder;
-        private readonly Border _logoBadge;
-        private readonly TextBlock _appTitleText;
-        private readonly TextBlock _appSubtitleText;
-
         private readonly Border _shieldPill;
         private readonly Border _shieldDot;
         private readonly TextBlock _shieldPillText;
@@ -107,68 +102,12 @@ namespace SentinelScan.UI
             // 1. Clean Top Header Bar (Theme & Layout moved strictly into Settings per user request!)
             var headerGrid = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
                 Margin = new Thickness(20, 0)
             };
 
-            var brandRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 12,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            Bitmap? brandBitmap = AppIconLoader.GetBrandBitmap();
-            if (brandBitmap != null)
-            {
-                _logoBadge = new Border
-                {
-                    Width = 40,
-                    Height = 40,
-                    CornerRadius = new CornerRadius(10),
-                    ClipToBounds = true,
-                    Child = new Image
-                    {
-                        Source = brandBitmap,
-                        Width = 40,
-                        Height = 40,
-                        Stretch = Stretch.UniformToFill
-                    }
-                };
-            }
-            else
-            {
-                _logoBadge = new Border
-                {
-                    Width = 40,
-                    Height = 40,
-                    CornerRadius = new CornerRadius(10),
-                    Child = SvgIcons.Create(SvgIcons.ShieldCheck, 21, Brushes.White)
-                };
-            }
-
-            var brandTitles = new StackPanel
-            {
-                Spacing = 1,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _appTitleText = new TextBlock
-            {
-                Text = "SentinelScan",
-                FontSize = 18.5,
-                FontWeight = FontWeight.Bold
-            };
-            _appSubtitleText = new TextBlock
-            {
-                Text = $"v{UpdateCheckerService.CurrentVersionString} · file & web protection suite",
-                FontSize = 11.5
-            };
-            brandTitles.Children.Add(_appTitleText);
-            brandTitles.Children.Add(_appSubtitleText);
-
-            brandRow.Children.Add(_logoBadge);
-            brandRow.Children.Add(brandTitles);
-            Grid.SetColumn(brandRow, 0);
+            // REMOVED: brandRow (logo/title/subtitle block) per image-16.png cleanup
+            // Keep only OS titlebar brand (Title = "SentinelScan v...") plus right-side controls
 
             // Right Header: Live Protection Status Pill + Updates + Settings ONLY
             var rightHeaderControls = new StackPanel
@@ -221,10 +160,7 @@ namespace SentinelScan.UI
             rightHeaderControls.Children.Add(_shieldPill);
             rightHeaderControls.Children.Add(_updateHeaderBtn);
             rightHeaderControls.Children.Add(_settingsBtn);
-            Grid.SetColumn(rightHeaderControls, 2);
-
-            headerGrid.Children.Add(brandRow);
-            headerGrid.Children.Add(rightHeaderControls);
+            Grid.SetColumn(rightHeaderControls, 1);
 
             _headerBorder = new Border
             {
@@ -263,6 +199,7 @@ namespace SentinelScan.UI
                 VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
                 Content = _sidebarStack
             };
+            UiFactory.ApplySmoothScroll(sidebarScroll);
             _sidebarBorder = new Border
             {
                 Width = 208,
@@ -406,7 +343,7 @@ namespace SentinelScan.UI
             _views["Firewall"] = firewallView;
             _views["History"] = historyView;
             _views["Definitions"] = definitionsView;
-            _views["About"] = _aboutView;
+            _aboutView = new AboutView(_store, _updateChecker);
 
             // Cross-view events
             _dashboardView.StartScanModeRequested += (_, mode) =>
@@ -701,8 +638,8 @@ namespace SentinelScan.UI
                     _sidebarBorder.Width = 208;
                     foreach (NavRailButton btn in _navButtons)
                     {
-                        btn.IsCompact = false;
                         btn.IsHorizontalBar = false;
+                        btn.IsCompact = false;
                         btn.Margin = new Thickness(0);
                         _sidebarStack.Children.Add(btn);
                     }
@@ -733,15 +670,6 @@ namespace SentinelScan.UI
             Background = p.BgPrimaryBrush;
             _headerBorder.Background = p.BgHeaderBrush;
             _headerBorder.BorderBrush = p.BorderBrush;
-            if (AppIconLoader.GetBrandBitmap() == null)
-            {
-                _logoBadge.Background = p.AccentBrush;
-            }
-            _appTitleText.Foreground = p.TextPrimaryBrush;
-            _appSubtitleText.Foreground = p.TextMutedBrush;
-
-            _sidebarBorder.Background = p.BgSidebarBrush;
-            _sidebarBorder.BorderBrush = p.BorderBrush;
             _topbarBorder.Background = p.BgSidebarBrush;
             _topbarBorder.BorderBrush = p.BorderBrush;
             _bottomDockHost.Background = p.BgPrimaryBrush;
