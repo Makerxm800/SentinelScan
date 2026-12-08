@@ -8,6 +8,13 @@ namespace SentinelScan.Services
 {
     public sealed class ProcessInspectorService
     {
+        private readonly AppDataStore? _store;
+
+        public ProcessInspectorService(AppDataStore? store = null)
+        {
+            _store = store;
+        }
+
         public List<ProcessEntry> GetRunningProcesses()
         {
             var results = new List<ProcessEntry>();
@@ -139,6 +146,11 @@ namespace SentinelScan.Services
         public bool TryTerminateProcess(int pid, out string? errorMessage)
         {
             errorMessage = null;
+            if (pid == Environment.ProcessId && (_store == null || _store.Settings.ProtectionTamper))
+            {
+                errorMessage = "Tamper Protection blocked terminating the active SentinelScan security process.";
+                return false;
+            }
             try
             {
                 using Process proc = Process.GetProcessById(pid);

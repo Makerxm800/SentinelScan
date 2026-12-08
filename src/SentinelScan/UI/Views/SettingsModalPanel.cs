@@ -24,10 +24,10 @@ namespace SentinelScan.UI.Views
         private readonly AppDataStore _store;
         private readonly RealtimeMonitorService _realtimeMonitor;
         private readonly WebProtectionService _webProtection;
+        private readonly NotificationService? _notifications;
         private readonly Action<bool> _closeModal;
 
         private readonly string _originalThemeName;
-        private readonly LayoutMode _originalLayout;
         private LayoutMode _selectedLayout;
 
         private readonly Border _sidebarBorder;
@@ -42,7 +42,7 @@ namespace SentinelScan.UI.Views
         private readonly List<TextBlock> _headings = new List<TextBlock>();
         private readonly List<TextBlock> _captions = new List<TextBlock>();
 
-        // Toggles
+        // Core Toggles
         private readonly SettingToggleCard _realtimeShieldToggle;
         private readonly SettingToggleCard _webShieldToggle;
         private readonly SettingToggleCard _autoQuarantineToggle;
@@ -53,14 +53,35 @@ namespace SentinelScan.UI.Views
         private readonly SettingToggleCard _scanHiddenToggle;
         private readonly SettingToggleCard _checkUpdatesStartupToggle;
 
+        // Malwarebytes-style Advanced Protections
+        private readonly SettingToggleCard _bruteForceToggle;
+        private readonly SettingToggleCard _tamperToggle;
+        private readonly SettingToggleCard _malwarePupToggle;
+        private readonly SettingToggleCard _advancedScriptToggle;
+        private readonly SettingToggleCard _ransomwareToggle;
+        private readonly SettingToggleCard _exploitToggle;
+        private readonly SettingToggleCard _emailAttachmentsToggle;
+        private readonly SettingToggleCard _protectedAppsToggle;
+        private readonly SettingToggleCard _advancedSettingsToggle;
+        private readonly SettingToggleCard _playModeToggle;
+        private readonly SettingToggleCard _webcamToggle;
+
+        // Real Notifications
+        private readonly SettingToggleCard _realNotificationsToggle;
+        private readonly SettingToggleCard _virusThreatNotificationsToggle;
+        private readonly SettingToggleCard _scanNotificationsToggle;
+        private readonly SettingToggleCard _updateNotificationsToggle;
+
         private readonly ComboBox _sensitivityCombo;
         private readonly ComboBox _maxFileSizeCombo;
         private readonly ComboBox _themeCombo;
         private readonly ListBox _exclusionsList;
 
         private readonly Control _protectionPage;
-        private readonly Control _scannerPage;
+        private readonly Control _malwarebytesPage;
+        private readonly Control _notificationsPage;
         private readonly Control _appearancePage;
+        private readonly Control _scannerPage;
         private readonly Control _exclusionsPage;
 
         public event EventHandler? SettingsApplied;
@@ -70,21 +91,22 @@ namespace SentinelScan.UI.Views
             AppDataStore store,
             RealtimeMonitorService realtimeMonitor,
             WebProtectionService webProtection,
-            Action<bool> closeModal)
+            Action<bool> closeModal,
+            NotificationService? notifications = null)
         {
             _store = store;
             _realtimeMonitor = realtimeMonitor;
             _webProtection = webProtection;
             _closeModal = closeModal;
+            _notifications = notifications;
 
             _originalThemeName = _store.Settings.ThemeName;
-            _originalLayout = _store.Settings.Layout;
             _selectedLayout = _store.Settings.Layout;
 
-            Width = 860;
-            Height = 590;
-            MaxWidth = 920;
-            MaxHeight = 640;
+            Width = 880;
+            Height = 610;
+            MaxWidth = 940;
+            MaxHeight = 660;
             CornerRadius = new CornerRadius(14);
             BorderThickness = new Thickness(1);
             ClipToBounds = true;
@@ -96,7 +118,7 @@ namespace SentinelScan.UI.Views
                 Color = Color.FromArgb(165, 0, 0, 0)
             });
 
-            // Initialize Toggles
+            // Initialize Core Toggles
             _realtimeShieldToggle = new SettingToggleCard(
                 "Real-Time Folder Shield",
                 "Monitor Downloads, Desktop, and watched folders continuously for newly dropped threats.",
@@ -111,7 +133,7 @@ namespace SentinelScan.UI.Views
 
             _autoQuarantineToggle = new SettingToggleCard(
                 "Auto-Quarantine Critical Threats",
-                "Automatically isolate critical malware detections inside encrypted .qvault storage.",
+                "Automatically isolate critical malware & ransomware detections inside encrypted .qvault storage.",
                 SvgIcons.Quarantine,
                 _store.Settings.AutoQuarantineCriticalRealtime);
 
@@ -150,6 +172,98 @@ namespace SentinelScan.UI.Views
                 "Check GitHub Releases silently at startup and alert you when a newer standalone version is ready.",
                 SvgIcons.UpdateArrows,
                 _store.Settings.CheckUpdatesOnStartup);
+
+            // Malwarebytes-style Advanced Protections
+            _bruteForceToggle = new SettingToggleCard(
+                "Brute Force Protection",
+                "Detect and alert on rapid remote-admin connection bursts across RDP, SSH, SMB, and database ports.",
+                SvgIcons.ShieldAlert,
+                _store.Settings.ProtectionBruteForce);
+
+            _tamperToggle = new SettingToggleCard(
+                "Tamper Protection",
+                "Prevent unauthorized termination or modification of SentinelScan security processes and vault data.",
+                SvgIcons.ShieldCheck,
+                _store.Settings.ProtectionTamper);
+
+            _malwarePupToggle = new SettingToggleCard(
+                "Malware & PUP Protection",
+                "Enhanced heuristic detection for malware, Potentially Unwanted Programs (PUPs), coin-miners, and bundlers.",
+                SvgIcons.Shield,
+                _store.Settings.ProtectionMalwareAndPup);
+
+            _advancedScriptToggle = new SettingToggleCard(
+                "Advanced Script & Fileless Protection",
+                "Inspect PowerShell, WSH, VBScript, and shell stagers for encoded cradles and living-off-the-land network calls.",
+                SvgIcons.Microscope,
+                _store.Settings.ProtectionAdvancedScriptAndFileless);
+
+            _ransomwareToggle = new SettingToggleCard(
+                "Ransomware Protection",
+                "Flag ransomware extortion notes and scripts attempting to wipe Volume Shadow Copies or boot recovery.",
+                SvgIcons.ShieldAlert,
+                _store.Settings.ProtectionRansomware);
+
+            _exploitToggle = new SettingToggleCard(
+                "Exploit Protection",
+                "Guard browsers and office applications against anomalous outbound C2/shellcode connections.",
+                SvgIcons.ShieldCheck,
+                _store.Settings.ProtectionExploit);
+
+            _emailAttachmentsToggle = new SettingToggleCard(
+                "Block Potentially Malicious Email Attachments",
+                "Inspect downloaded .eml and .msg email containers for embedded executable and script attachments.",
+                SvgIcons.Mail,
+                _store.Settings.ProtectionBlockMaliciousEmailAttachments);
+
+            _protectedAppsToggle = new SettingToggleCard(
+                "Configure Protected Applications",
+                "Enforce exploit-shield socket monitoring across browsers, PDF readers, and office suites.",
+                SvgIcons.ShieldCheck,
+                _store.Settings.ProtectionConfigureProtectedApplications);
+
+            _advancedSettingsToggle = new SettingToggleCard(
+                "Advanced Heuristic Engine Settings",
+                "Enable deep header, entropy, and multi-rule correlation parameters across scan engines.",
+                SvgIcons.Gear,
+                _store.Settings.ProtectionAdvancedSettings);
+
+            _playModeToggle = new SettingToggleCard(
+                "Play Mode (Silent Gaming / Fullscreen)",
+                "Suppress non-critical background toast popups and OS notifications during gaming or presentations.",
+                SvgIcons.Play,
+                _store.Settings.ProtectionPlayMode);
+
+            _webcamToggle = new SettingToggleCard(
+                "Webcam Access Monitoring",
+                "Monitor active OS camera usage and alert you when an application activates your webcam.",
+                SvgIcons.Camera,
+                _store.Settings.ProtectionWebcamMonitoring);
+
+            // Real Notifications
+            _realNotificationsToggle = new SettingToggleCard(
+                "Enable Real In-App & OS Notifications",
+                "Show animated in-app toast banners and native Windows/macOS desktop notifications for security events.",
+                SvgIcons.Bell,
+                _store.Settings.EnableRealNotifications);
+
+            _virusThreatNotificationsToggle = new SettingToggleCard(
+                "Virus, Web & Threat Alerts",
+                "Notify immediately when Real-Time Shield, Web Shield, Brute Force, or Webcam Monitor flags a threat.",
+                SvgIcons.ShieldAlert,
+                _store.Settings.NotificationVirusThreatEvents);
+
+            _scanNotificationsToggle = new SettingToggleCard(
+                "Scan Completion Events",
+                "Notify when Quick, Deep, or Custom scans finish with clean verification or detected risks.",
+                SvgIcons.Scan,
+                _store.Settings.NotificationScanEvents);
+
+            _updateNotificationsToggle = new SettingToggleCard(
+                "Software Update Events",
+                "Notify when a new standalone SentinelScan release is available on GitHub Releases.",
+                SvgIcons.UpdateArrows,
+                _store.Settings.NotificationUpdateEvents);
 
             _sensitivityCombo = new ComboBox
             {
@@ -202,8 +316,10 @@ namespace SentinelScan.UI.Views
             };
 
             _protectionPage = BuildProtectionPage();
-            _scannerPage = BuildScannerPage();
+            _malwarebytesPage = BuildMalwarebytesPage();
+            _notificationsPage = BuildNotificationsPage();
             _appearancePage = BuildAppearancePage();
+            _scannerPage = BuildScannerPage();
             _exclusionsPage = BuildExclusionsPage();
 
             var mainGrid = new Grid
@@ -238,7 +354,7 @@ namespace SentinelScan.UI.Views
             };
             _headerSub = new TextBlock
             {
-                Text = "Protection shields, detection sensitivity, color theme, navigation layout, and exclusions.",
+                Text = "Real-time shields, Malwarebytes-style advanced protections, notifications, theme & layout, and exclusions.",
                 FontSize = 12
             };
             titleStack.Children.Add(_headerTitle);
@@ -258,7 +374,7 @@ namespace SentinelScan.UI.Views
             // Center Split: Left Category Rail + Right Content
             var bodyGrid = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("208,*")
+                ColumnDefinitions = new ColumnDefinitions("220,*")
             };
 
             var navStack = new StackPanel
@@ -270,6 +386,8 @@ namespace SentinelScan.UI.Views
             (string Key, string Label, string Icon)[] tabs =
             {
                 ("Protection", "Protection & Web", SvgIcons.ShieldCheck),
+                ("AdvancedShields", "Advanced Shields", SvgIcons.ShieldAlert),
+                ("Notifications", "Notifications", SvgIcons.Bell),
                 ("Appearance", "Theme & Layout", SvgIcons.LayoutSidebar),
                 ("Scanner", "Detection Engine", SvgIcons.Microscope),
                 ("Exclusions", "Exclusions & Data", SvgIcons.Folder)
@@ -286,7 +404,7 @@ namespace SentinelScan.UI.Views
             _sidebarBorder = new Border
             {
                 BorderThickness = new Thickness(0, 1, 1, 0),
-                Child = navStack
+                Child = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = navStack })
             };
             Grid.SetColumn(_sidebarBorder, 0);
 
@@ -357,7 +475,56 @@ namespace SentinelScan.UI.Views
             stack.Children.Add(_webShieldToggle);
             stack.Children.Add(_autoQuarantineToggle);
             stack.Children.Add(_cacheFilterToggle);
-            return new ScrollViewer { Content = stack };
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
+        }
+
+        private Control BuildMalwarebytesPage()
+        {
+            var stack = new StackPanel { Spacing = 11, Margin = new Thickness(0, 0, 8, 8) };
+            stack.Children.Add(MakeHeading("Advanced Multi-Layer Protections"));
+            stack.Children.Add(MakeCaption("Configure ransomware, brute-force, exploit, script/fileless, email attachment, tamper, play mode, and webcam shields."));
+            stack.Children.Add(_malwarePupToggle);
+            stack.Children.Add(_ransomwareToggle);
+            stack.Children.Add(_exploitToggle);
+            stack.Children.Add(_bruteForceToggle);
+            stack.Children.Add(_advancedScriptToggle);
+            stack.Children.Add(_emailAttachmentsToggle);
+            stack.Children.Add(_tamperToggle);
+            stack.Children.Add(_webcamToggle);
+            stack.Children.Add(_playModeToggle);
+            stack.Children.Add(_protectedAppsToggle);
+            stack.Children.Add(_advancedSettingsToggle);
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
+        }
+
+        private Control BuildNotificationsPage()
+        {
+            var stack = new StackPanel { Spacing = 11, Margin = new Thickness(0, 0, 8, 8) };
+            stack.Children.Add(MakeHeading("Real In-App & Desktop Notifications"));
+            stack.Children.Add(MakeCaption("Control animated in-app security toasts and native OS notifications across Windows and macOS."));
+            stack.Children.Add(_realNotificationsToggle);
+            stack.Children.Add(_virusThreatNotificationsToggle);
+            stack.Children.Add(_scanNotificationsToggle);
+            stack.Children.Add(_updateNotificationsToggle);
+
+            var testBtn = new ActionButton("Send Test Notification", SvgIcons.Bell, ActionButtonStyle.Surface, 198, 36)
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            testBtn.Clicked += (_, _) =>
+            {
+                _store.Settings.EnableRealNotifications = _realNotificationsToggle.IsChecked;
+                _notifications?.Notify(
+                    "Notifications Active",
+                    "SentinelScan real-time security alerts are working properly.",
+                    NotificationCategory.General,
+                    NotificationTone.Success);
+            };
+            _buttons.Add(testBtn);
+            stack.Children.Add(testBtn);
+
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
         }
 
         private Control BuildAppearancePage()
@@ -399,7 +566,7 @@ namespace SentinelScan.UI.Views
             }
 
             stack.Children.Add(layoutGrid);
-            return new ScrollViewer { Content = stack };
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
         }
 
         private Control BuildScannerPage()
@@ -430,7 +597,7 @@ namespace SentinelScan.UI.Views
             combosRow.Children.Add(sizeStack);
             stack.Children.Add(combosRow);
 
-            return new ScrollViewer { Content = stack };
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
         }
 
         private Control BuildExclusionsPage()
@@ -493,7 +660,7 @@ namespace SentinelScan.UI.Views
             btnRow.Children.Add(dataBtn);
             stack.Children.Add(btnRow);
 
-            return new ScrollViewer { Content = stack };
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
         }
 
         private TextBlock MakeHeading(string text)
@@ -519,6 +686,8 @@ namespace SentinelScan.UI.Views
 
             _pageHost.Child = key switch
             {
+                "AdvancedShields" => _malwarebytesPage,
+                "Notifications" => _notificationsPage,
                 "Appearance" => _appearancePage,
                 "Scanner" => _scannerPage,
                 "Exclusions" => _exclusionsPage,
@@ -586,6 +755,25 @@ namespace SentinelScan.UI.Views
             s.DetectHighEntropyBinaries = _detectPackedToggle.IsChecked;
             s.ScanHiddenFiles = _scanHiddenToggle.IsChecked;
             s.CheckUpdatesOnStartup = _checkUpdatesStartupToggle.IsChecked;
+
+            // Malwarebytes-style Advanced Protections
+            s.ProtectionBruteForce = _bruteForceToggle.IsChecked;
+            s.ProtectionTamper = _tamperToggle.IsChecked;
+            s.ProtectionMalwareAndPup = _malwarePupToggle.IsChecked;
+            s.ProtectionAdvancedScriptAndFileless = _advancedScriptToggle.IsChecked;
+            s.ProtectionRansomware = _ransomwareToggle.IsChecked;
+            s.ProtectionExploit = _exploitToggle.IsChecked;
+            s.ProtectionBlockMaliciousEmailAttachments = _emailAttachmentsToggle.IsChecked;
+            s.ProtectionConfigureProtectedApplications = _protectedAppsToggle.IsChecked;
+            s.ProtectionAdvancedSettings = _advancedSettingsToggle.IsChecked;
+            s.ProtectionPlayMode = _playModeToggle.IsChecked;
+            s.ProtectionWebcamMonitoring = _webcamToggle.IsChecked;
+
+            // Real Notifications
+            s.EnableRealNotifications = _realNotificationsToggle.IsChecked;
+            s.NotificationVirusThreatEvents = _virusThreatNotificationsToggle.IsChecked;
+            s.NotificationScanEvents = _scanNotificationsToggle.IsChecked;
+            s.NotificationUpdateEvents = _updateNotificationsToggle.IsChecked;
 
             s.HighEntropyThreshold = _sensitivityCombo.SelectedIndex switch
             {
@@ -657,6 +845,23 @@ namespace SentinelScan.UI.Views
             _detectPackedToggle.ApplyTheme(p);
             _scanHiddenToggle.ApplyTheme(p);
             _checkUpdatesStartupToggle.ApplyTheme(p);
+
+            _bruteForceToggle.ApplyTheme(p);
+            _tamperToggle.ApplyTheme(p);
+            _malwarePupToggle.ApplyTheme(p);
+            _advancedScriptToggle.ApplyTheme(p);
+            _ransomwareToggle.ApplyTheme(p);
+            _exploitToggle.ApplyTheme(p);
+            _emailAttachmentsToggle.ApplyTheme(p);
+            _protectedAppsToggle.ApplyTheme(p);
+            _advancedSettingsToggle.ApplyTheme(p);
+            _playModeToggle.ApplyTheme(p);
+            _webcamToggle.ApplyTheme(p);
+
+            _realNotificationsToggle.ApplyTheme(p);
+            _virusThreatNotificationsToggle.ApplyTheme(p);
+            _scanNotificationsToggle.ApplyTheme(p);
+            _updateNotificationsToggle.ApplyTheme(p);
         }
 
         private sealed class LayoutChoiceCard : Border

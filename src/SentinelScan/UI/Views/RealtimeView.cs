@@ -341,11 +341,11 @@ namespace SentinelScan.UI.Views
                 MinWidth = 310,
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                Child = new ScrollViewer
+                Child = UiFactory.ApplySmoothScroll(new ScrollViewer
                 {
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     Content = detailStack
-                }
+                })
             };
             Grid.SetColumn(_detailCard, 2);
 

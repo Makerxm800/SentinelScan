@@ -121,12 +121,12 @@ namespace SentinelScan.UI.Controls
             };
 
             var bodyHost = new Grid();
-            var scroller = new ScrollViewer
+            var scroller = UiFactory.ApplySmoothScroll(new ScrollViewer
             {
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Content = _rowsPanel
-            };
+            });
             bodyHost.Children.Add(_emptyStateStack);
             bodyHost.Children.Add(scroller);
             Grid.SetRow(bodyHost, 1);

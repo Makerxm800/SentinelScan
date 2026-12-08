@@ -18,6 +18,7 @@ namespace SentinelScan.Services
         private readonly AppDataStore _store;
         private readonly HeuristicScannerService _scanner;
         private readonly QuarantineService _quarantine;
+        private readonly NotificationService? _notifications;
         private readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
         private readonly ConcurrentDictionary<string, DateTime> _recentEvents = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly List<RealtimeEvent> _eventLog = new List<RealtimeEvent>();
@@ -32,11 +33,13 @@ namespace SentinelScan.Services
         public RealtimeMonitorService(
             AppDataStore store,
             HeuristicScannerService scanner,
-            QuarantineService quarantine)
+            QuarantineService quarantine,
+            NotificationService? notifications = null)
         {
             _store = store;
             _scanner = scanner;
             _quarantine = quarantine;
+            _notifications = notifications;
         }
 
         public List<RealtimeEvent> GetRecentEvents()
@@ -225,7 +228,11 @@ namespace SentinelScan.Services
                     bool wasQuarantined = false;
                     string actionNote = "Alert raised · File left untouched awaiting user review";
 
-                    if (finding.Severity == ThreatSeverity.Critical && _store.Settings.AutoQuarantineCriticalRealtime)
+                    bool autoIsolate =
+                        (finding.Severity == ThreatSeverity.Critical && _store.Settings.AutoQuarantineCriticalRealtime) ||
+                        (finding.RuleId.StartsWith("HEUR.Ransom", StringComparison.OrdinalIgnoreCase) && _store.Settings.ProtectionRansomware && _store.Settings.AutoQuarantineCriticalRealtime);
+
+                    if (autoIsolate)
                     {
                         _quarantine.QuarantineFile(fullPath, finding.RuleName, finding.Severity, out string? qErr);
                         if (string.IsNullOrEmpty(qErr))
@@ -234,6 +241,12 @@ namespace SentinelScan.Services
                             actionNote = "Auto-quarantined immediately into encrypted .qvault container";
                         }
                     }
+
+                    _notifications?.Notify(
+                        wasQuarantined ? "Critical Threat Quarantined" : $"Real-Time Threat Detected ({finding.Severity})",
+                        $"{rec.FileName} — {finding.RuleName}",
+                        NotificationCategory.VirusThreat,
+                        finding.Severity >= ThreatSeverity.High ? NotificationTone.Danger : NotificationTone.Warning);
 
                     evt = new RealtimeEvent
                     {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -18,6 +19,8 @@ namespace SentinelScan.UI.Views
     {
         private readonly AppDataStore _store;
         private readonly QuarantineService _quarantine;
+        private readonly RealtimeMonitorService? _realtimeMonitor;
+        private readonly WebProtectionService? _webProtection;
 
         private readonly TextBlock _titleBlock;
         private readonly TextBlock _subtitleBlock;
@@ -26,6 +29,13 @@ namespace SentinelScan.UI.Views
         private readonly StatCardWidget _findingsCard;
         private readonly StatCardWidget _criticalCard;
         private readonly StatCardWidget _quarantinedCard;
+
+        private readonly TextBlock _overviewHeader;
+        private readonly List<SecurityOverviewCard> _overviewCards = new List<SecurityOverviewCard>();
+        private readonly SecurityOverviewCard _malwareCard;
+        private readonly SecurityOverviewCard _webCard;
+        private readonly SecurityOverviewCard _ransomCard;
+        private readonly SecurityOverviewCard _exploitCard;
 
         private readonly TextBlock _scanModesHeader;
         private readonly ActionButton _quickScanBtn;
@@ -48,10 +58,16 @@ namespace SentinelScan.UI.Views
         public event EventHandler<string>? NavigateRequested;
         public event EventHandler? CheckUpdatesRequested;
 
-        public DashboardView(AppDataStore store, QuarantineService quarantine)
+        public DashboardView(
+            AppDataStore store,
+            QuarantineService quarantine,
+            RealtimeMonitorService? realtimeMonitor = null,
+            WebProtectionService? webProtection = null)
         {
             _store = store;
             _quarantine = quarantine;
+            _realtimeMonitor = realtimeMonitor;
+            _webProtection = webProtection;
 
             var rootStack = new StackPanel
             {
@@ -69,14 +85,14 @@ namespace SentinelScan.UI.Views
             };
             _subtitleBlock = new TextBlock
             {
-                Text = "Quick access to scans, protection, and tools.",
+                Text = "Real-time multi-layer protection overview, quick scans, drives, and security tools.",
                 FontSize = 13
             };
             headerStack.Children.Add(_titleBlock);
             headerStack.Children.Add(_subtitleBlock);
 
             // 4 Responsive Stat cards row
-            var statsWrap = new Avalonia.Controls.Primitives.UniformGrid
+            var statsWrap = new UniformGrid
             {
                 Columns = 4
             };
@@ -90,6 +106,96 @@ namespace SentinelScan.UI.Views
             statsWrap.Children.Add(_findingsCard);
             statsWrap.Children.Add(_criticalCard);
             statsWrap.Children.Add(_quarantinedCard);
+
+            // Security Overview Cards (Malwarebytes-style Real-Time Layer Toggles, non-clipping text)
+            var overviewStack = new StackPanel { Spacing = 12 };
+            _overviewHeader = new TextBlock
+            {
+                Text = "Real-Time Protection Layers",
+                FontSize = 15,
+                FontWeight = FontWeight.SemiBold
+            };
+
+            var overviewGrid = new UniformGrid { Columns = 4 };
+
+            _malwareCard = new SecurityOverviewCard(
+                "Malware & PUP Shield",
+                "Folder watcher & header guard",
+                SvgIcons.Realtime,
+                _store.Settings.AutoStartRealtimeShield && _store.Settings.ProtectionMalwareAndPup)
+            {
+                Margin = new Thickness(0, 0, 10, 8)
+            };
+            _malwareCard.Toggled += (_, on) =>
+            {
+                _store.Settings.AutoStartRealtimeShield = on;
+                _store.Settings.ProtectionMalwareAndPup = on;
+                _store.SaveSettings();
+                if (on) _realtimeMonitor?.Start();
+                else _realtimeMonitor?.Stop();
+                RefreshProtectionCards();
+            };
+
+            _webCard = new SecurityOverviewCard(
+                "Web & IP Protection",
+                "Outbound IP, TLS & phishing",
+                SvgIcons.Globe,
+                _store.Settings.EnableWebProtection)
+            {
+                Margin = new Thickness(4, 0, 6, 8)
+            };
+            _webCard.Toggled += (_, on) =>
+            {
+                _store.Settings.EnableWebProtection = on;
+                _store.SaveSettings();
+                if (on) _webProtection?.StartMonitoring();
+                else _webProtection?.StopMonitoring();
+                RefreshProtectionCards();
+            };
+
+            _ransomCard = new SecurityOverviewCard(
+                "Ransomware Shield",
+                "Shadow-copy & note defense",
+                SvgIcons.ShieldAlert,
+                _store.Settings.ProtectionRansomware)
+            {
+                Margin = new Thickness(6, 0, 4, 8)
+            };
+            _ransomCard.Toggled += (_, on) =>
+            {
+                _store.Settings.ProtectionRansomware = on;
+                _store.SaveSettings();
+                RefreshProtectionCards();
+            };
+
+            _exploitCard = new SecurityOverviewCard(
+                "Exploit & Script Guard",
+                "Fileless, brute-force & apps",
+                SvgIcons.ShieldCheck,
+                _store.Settings.ProtectionExploit && _store.Settings.ProtectionAdvancedScriptAndFileless)
+            {
+                Margin = new Thickness(10, 0, 0, 8)
+            };
+            _exploitCard.Toggled += (_, on) =>
+            {
+                _store.Settings.ProtectionExploit = on;
+                _store.Settings.ProtectionAdvancedScriptAndFileless = on;
+                _store.Settings.ProtectionBruteForce = on;
+                _store.SaveSettings();
+                RefreshProtectionCards();
+            };
+
+            _overviewCards.Add(_malwareCard);
+            _overviewCards.Add(_webCard);
+            _overviewCards.Add(_ransomCard);
+            _overviewCards.Add(_exploitCard);
+
+            overviewGrid.Children.Add(_malwareCard);
+            overviewGrid.Children.Add(_webCard);
+            overviewGrid.Children.Add(_ransomCard);
+            overviewGrid.Children.Add(_exploitCard);
+            overviewStack.Children.Add(_overviewHeader);
+            overviewStack.Children.Add(overviewGrid);
 
             // Scan modes section
             var scanModesStack = new StackPanel { Spacing = 12 };
@@ -113,7 +219,7 @@ namespace SentinelScan.UI.Views
             };
             _deepScanBtn.Clicked += (_, _) => StartScanModeRequested?.Invoke(this, ScanModeType.Deep);
 
-            _customScanBtn = new ActionButton("Custom", SvgIcons.Folder, ActionButtonStyle.Surface, 184, 48, 8)
+            _customScanBtn = new ActionButton("Custom Scan", SvgIcons.Folder, ActionButtonStyle.Surface, 188, 48, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
@@ -137,7 +243,7 @@ namespace SentinelScan.UI.Views
             devicesStack.Children.Add(_devicesHeader);
             devicesStack.Children.Add(_devicesWrap);
 
-            // Shortcuts section
+            // Shortcuts section (generous non-clipping widths)
             var shortcutsStack = new StackPanel { Spacing = 12 };
             _shortcutsHeader = new TextBlock
             {
@@ -147,13 +253,13 @@ namespace SentinelScan.UI.Views
             };
 
             var shortcutsRow = new WrapPanel { Orientation = Orientation.Horizontal };
-            _webShieldBtn = new ActionButton("Web Shield", SvgIcons.Globe, ActionButtonStyle.Surface, 152, 40, 8)
+            _webShieldBtn = new ActionButton("Web Protection", SvgIcons.Globe, ActionButtonStyle.Surface, 168, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
             _webShieldBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "WebShield");
 
-            _realtimeBtn = new ActionButton("Real-time", SvgIcons.Realtime, ActionButtonStyle.Surface, 152, 40, 8)
+            _realtimeBtn = new ActionButton("Real-Time Shield", SvgIcons.Realtime, ActionButtonStyle.Surface, 168, 40, 8)
             {
                 Margin = new Thickness(0, 0, 12, 8)
             };
@@ -187,20 +293,35 @@ namespace SentinelScan.UI.Views
 
             rootStack.Children.Add(headerStack);
             rootStack.Children.Add(statsWrap);
+            rootStack.Children.Add(overviewStack);
             rootStack.Children.Add(scanModesStack);
             rootStack.Children.Add(devicesStack);
             rootStack.Children.Add(shortcutsStack);
 
-            Content = new ScrollViewer
+            Content = UiFactory.ApplySmoothScroll(new ScrollViewer
             {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = rootStack
-            };
+            });
 
             _quarantine.QuarantineChanged += (_, _) => UpdateStats();
 
             PopulateDevices();
             UpdateStats();
+            RefreshProtectionCards();
             ApplyTheme(ThemeManager.Current);
+        }
+
+        public void RefreshProtectionCards()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                AppSettings s = _store.Settings;
+                _malwareCard.SetState(s.AutoStartRealtimeShield && s.ProtectionMalwareAndPup);
+                _webCard.SetState(s.EnableWebProtection);
+                _ransomCard.SetState(s.ProtectionRansomware);
+                _exploitCard.SetState(s.ProtectionExploit && s.ProtectionAdvancedScriptAndFileless);
+            });
         }
 
         private async System.Threading.Tasks.Task PromptCustomFolderScanAsync()
@@ -307,12 +428,14 @@ namespace SentinelScan.UI.Views
         {
             PopulateDevices();
             UpdateStats();
+            RefreshProtectionCards();
         }
 
         public override void ApplyTheme(ThemePalette p)
         {
             _titleBlock.Foreground = p.TextPrimaryBrush;
             _subtitleBlock.Foreground = p.TextMutedBrush;
+            _overviewHeader.Foreground = p.TextPrimaryBrush;
             _scanModesHeader.Foreground = p.TextPrimaryBrush;
             _devicesHeader.Foreground = p.TextPrimaryBrush;
             _shortcutsHeader.Foreground = p.TextPrimaryBrush;
@@ -321,6 +444,11 @@ namespace SentinelScan.UI.Views
             _findingsCard.ApplyTheme(p);
             _criticalCard.ApplyTheme(p);
             _quarantinedCard.ApplyTheme(p);
+
+            foreach (SecurityOverviewCard oc in _overviewCards)
+            {
+                oc.ApplyTheme(p);
+            }
 
             _quickScanBtn.RefreshColors();
             _deepScanBtn.RefreshColors();
@@ -336,6 +464,124 @@ namespace SentinelScan.UI.Views
             _quarantineBtn.RefreshColors();
             _toolsBtn.RefreshColors();
             _updatesBtn.RefreshColors();
+        }
+
+        private sealed class SecurityOverviewCard : Border
+        {
+            private readonly Border _iconBox;
+            private readonly PathIcon _icon;
+            private readonly TextBlock _titleBlock;
+            private readonly TextBlock _subBlock;
+            private readonly TextBlock _statusBadge;
+            private readonly ModernToggleSwitch _switch;
+
+            public event EventHandler<bool>? Toggled;
+
+            public SecurityOverviewCard(string title, string subtitle, string iconSvg, bool initialOn)
+            {
+                MinWidth = 195;
+                CornerRadius = new CornerRadius(10);
+                BorderThickness = new Thickness(1);
+                Padding = new Thickness(14, 12);
+                RenderTransform = UiAnim.CardRest;
+                Transitions = UiAnim.CreateControlTransitions();
+
+                var topRow = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto")
+                };
+
+                _icon = SvgIcons.Create(iconSvg, 16, Brushes.White);
+                _iconBox = new Border
+                {
+                    Width = 32,
+                    Height = 32,
+                    CornerRadius = new CornerRadius(8),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = _icon
+                };
+                Grid.SetColumn(_iconBox, 0);
+
+                _statusBadge = new TextBlock
+                {
+                    FontSize = 11,
+                    FontWeight = FontWeight.Bold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0)
+                };
+                Grid.SetColumn(_statusBadge, 1);
+
+                _switch = new ModernToggleSwitch(initialOn);
+                _switch.Toggled += (_, val) =>
+                {
+                    ApplyTheme(ThemeManager.Current);
+                    Toggled?.Invoke(this, val);
+                };
+                Grid.SetColumn(_switch, 2);
+
+                topRow.Children.Add(_iconBox);
+                topRow.Children.Add(_statusBadge);
+                topRow.Children.Add(_switch);
+
+                _titleBlock = new TextBlock
+                {
+                    Text = title,
+                    FontSize = 13.5,
+                    FontWeight = FontWeight.SemiBold,
+                    TextWrapping = TextWrapping.Wrap
+                };
+
+                _subBlock = new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap
+                };
+
+                Child = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        topRow,
+                        new StackPanel { Spacing = 2, Children = { _titleBlock, _subBlock } }
+                    }
+                };
+
+                PointerEntered += (_, _) => RenderTransform = UiAnim.CardLift;
+                PointerExited += (_, _) => RenderTransform = UiAnim.CardRest;
+
+                ApplyTheme(ThemeManager.Current);
+            }
+
+            public void SetState(bool on)
+            {
+                _switch.IsChecked = on;
+                ApplyTheme(ThemeManager.Current);
+            }
+
+            public void ApplyTheme(ThemePalette p)
+            {
+                bool on = _switch.IsChecked;
+                Color tone = on ? p.Success : p.TextMuted;
+
+                Background = p.SurfaceBrush;
+                BorderBrush = on
+                    ? new SolidColorBrush(Color.FromArgb(95, p.Accent.R, p.Accent.G, p.Accent.B))
+                    : p.BorderBrush;
+
+                _iconBox.Background = on
+                    ? new SolidColorBrush(Color.FromArgb(40, p.Accent.R, p.Accent.G, p.Accent.B))
+                    : p.SurfaceAltBrush;
+                _icon.Foreground = on ? p.AccentBrush : p.TextMutedBrush;
+
+                _statusBadge.Text = on ? "ACTIVE" : "OFF";
+                _statusBadge.Foreground = new SolidColorBrush(tone);
+
+                _titleBlock.Foreground = p.TextPrimaryBrush;
+                _subBlock.Foreground = p.TextMutedBrush;
+                _switch.UpdateAppearance();
+            }
         }
     }
 }

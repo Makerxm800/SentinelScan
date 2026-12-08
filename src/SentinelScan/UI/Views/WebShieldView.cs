@@ -312,7 +312,7 @@ namespace SentinelScan.UI.Views
                 MinWidth = 310,
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                Child = new ScrollViewer { Content = inspStack }
+                Child = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = inspStack })
             };
             Grid.SetColumn(_inspectorCard, 2);
 
@@ -426,7 +426,7 @@ namespace SentinelScan.UI.Views
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
                 IsVisible = false,
-                Child = new ScrollViewer { Content = scannerStack }
+                Child = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = scannerStack })
             };
 
             // --- Page 3: Blocked Sites & IPs Manager ---

@@ -26,6 +26,11 @@ namespace SentinelScan.Services
             23, 135, 139, 445, 1337, 3333, 4443, 4444, 5555, 6666, 6667, 6697, 8333, 9001, 9050, 14444, 31337
         };
 
+        private static readonly HashSet<int> BruteForceRemoteAdminPorts = new HashSet<int>
+        {
+            21, 22, 23, 445, 1433, 3306, 3389, 5432, 5900, 5985, 5986
+        };
+
         private static readonly HashSet<string> ScriptAndLotlBinaries = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "powershell", "pwsh", "cmd", "wscript", "cscript", "mshta",
@@ -39,12 +44,14 @@ namespace SentinelScan.Services
         };
 
         private readonly AppDataStore _store;
+        private readonly NotificationService? _notifications;
         private readonly ConcurrentDictionary<string, string> _ipToDomainCache = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, byte> _pendingReverseDns = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<int, (string Name, string Path, DateTime CachedUtc)> _pidCache = new ConcurrentDictionary<int, (string, string, DateTime)>();
 
         private Timer? _monitorTimer;
         private DateTime _lastDnsCacheSyncUtc = DateTime.MinValue;
+        private DateTime _lastWebcamCheckUtc = DateTime.MinValue;
         private int _refreshBusy;
         private List<WebConnectionEntry> _latestConnections = new List<WebConnectionEntry>();
 
@@ -54,12 +61,15 @@ namespace SentinelScan.Services
 
         public event EventHandler<IReadOnlyList<WebConnectionEntry>>? ConnectionsUpdated;
         public event EventHandler<WebConnectionEntry>? ThreatConnectionDetected;
+        public event EventHandler<string>? SecurityAlertRaised;
 
         private readonly HashSet<string> _alertedSessionKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _alertedWebcamApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        public WebProtectionService(AppDataStore store)
+        public WebProtectionService(AppDataStore store, NotificationService? notifications = null)
         {
             _store = store;
+            _notifications = notifications;
         }
 
         public void StartMonitoring()
@@ -99,21 +109,60 @@ namespace SentinelScan.Services
                     SyncWindowsDnsCache();
                 }
 
+                if (_store.Settings.ProtectionWebcamMonitoring && (DateTime.UtcNow - _lastWebcamCheckUtc).TotalSeconds >= 8)
+                {
+                    _lastWebcamCheckUtc = DateTime.UtcNow;
+                    InspectActiveWebcamAccess();
+                }
+
                 List<WebConnectionEntry> snapshot = await Task.Run(CollectActiveOutboundConnections).ConfigureAwait(false);
                 _latestConnections = snapshot;
                 ConnectionsUpdated?.Invoke(this, snapshot);
+
+                // Brute Force Protection: detect anomalous burst of SYN_SENT / remote admin connections from single process
+                if (_store.Settings.ProtectionBruteForce)
+                {
+                    var bruteGroups = snapshot
+                        .Where(c => BruteForceRemoteAdminPorts.Contains(c.RemotePort))
+                        .GroupBy(c => c.Pid)
+                        .Where(g => g.Select(x => x.RemoteIp).Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 5);
+
+                    foreach (var bg in bruteGroups)
+                    {
+                        WebConnectionEntry sample = bg.First();
+                        string bfKey = $"BF|{sample.Pid}|{sample.RemotePort}";
+                        bool shouldAlert;
+                        lock (_alertedSessionKeys)
+                        {
+                            shouldAlert = _alertedSessionKeys.Add(bfKey);
+                        }
+                        if (shouldAlert)
+                        {
+                            string msg = $"Brute Force Shield: '{sample.ProcessName}' (PID {sample.Pid}) opened rapid connections across multiple hosts on port :{sample.RemotePort}.";
+                            SecurityAlertRaised?.Invoke(this, msg);
+                            _notifications?.Notify("Brute Force Activity Detected", msg, NotificationCategory.VirusThreat, NotificationTone.Danger);
+                        }
+                    }
+                }
 
                 foreach (WebConnectionEntry entry in snapshot)
                 {
                     if (entry.RiskLevel >= WebRiskLevel.Suspicious)
                     {
                         string key = $"{entry.Pid}|{entry.RemoteIp}:{entry.RemotePort}";
+                        bool firstAlert;
                         lock (_alertedSessionKeys)
                         {
-                            if (_alertedSessionKeys.Add(key))
-                            {
-                                ThreatConnectionDetected?.Invoke(this, entry);
-                            }
+                            firstAlert = _alertedSessionKeys.Add(key);
+                        }
+                        if (firstAlert)
+                        {
+                            ThreatConnectionDetected?.Invoke(this, entry);
+                            _notifications?.Notify(
+                                "Web & IP Shield Alert",
+                                $"{entry.ProcessName} connected to suspicious endpoint {entry.RemoteIp}:{entry.RemotePort} ({entry.VerdictLabel}).",
+                                NotificationCategory.VirusThreat,
+                                NotificationTone.Warning);
                         }
                     }
                 }
@@ -231,10 +280,20 @@ namespace SentinelScan.Services
 
             // 3. Script / living-off-the-land process making external web connections
             string cleanProc = Path.GetFileNameWithoutExtension(entry.ProcessName);
-            if (ScriptAndLotlBinaries.Contains(cleanProc))
+            if (_store.Settings.ProtectionAdvancedScriptAndFileless && ScriptAndLotlBinaries.Contains(cleanProc))
             {
                 score += 72;
                 reasons.Add($"Command/script interpreter ({entry.ProcessName}) maintaining active external connection");
+            }
+
+            // 3b. Exploit Shield: Protected application communicating with unusual high/raw C2 port
+            if (_store.Settings.ProtectionExploit &&
+                _store.Settings.ProtectionConfigureProtectedApplications &&
+                _store.Settings.ProtectedApplications.Any(a => string.Equals(a, cleanProc, StringComparison.OrdinalIgnoreCase)) &&
+                HighRiskPorts.Contains(entry.RemotePort))
+            {
+                score += 85;
+                reasons.Add($"Protected application ({entry.ProcessName}) communicating over exploit/C2 port :{entry.RemotePort}");
             }
 
             // 4. Executable running directly out of Temp / Downloads making outbound traffic
@@ -1123,6 +1182,94 @@ namespace SentinelScan.Services
             }
 
             return list;
+        }
+
+        private void InspectActiveWebcamAccess()
+        {
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    InspectWindowsRegistryWebcamConsent(@"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam");
+                    InspectWindowsRegistryWebcamConsent(@"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged");
+                }
+                else if (OperatingSystem.IsMacOS())
+                {
+                    using var proc = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "/usr/sbin/lsof",
+                        Arguments = "-n -F pc /Library/CoreMediaIO/Plug-Ins/DAL",
+                        CreateNoWindow = true,
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
+                    });
+                    if (proc != null)
+                    {
+                        string output = proc.StandardOutput.ReadToEnd();
+                        proc.WaitForExit(2000);
+                        foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            if (line.Length > 1 && line[0] == 'c')
+                            {
+                                string appName = line.Substring(1).Trim();
+                                if (!string.IsNullOrEmpty(appName) &&
+                                    !string.Equals(appName, "avconferenced", StringComparison.OrdinalIgnoreCase) &&
+                                    !string.Equals(appName, "appleh13camerad", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    RaiseWebcamAlertOnce(appName);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore if OS consent store or device query is restricted
+            }
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private void InspectWindowsRegistryWebcamConsent(string subKeyPath)
+        {
+            using Microsoft.Win32.RegistryKey? baseKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(subKeyPath, writable: false);
+            if (baseKey == null) return;
+
+            foreach (string childName in baseKey.GetSubKeyNames())
+            {
+                if (string.Equals(childName, "NonPackaged", StringComparison.OrdinalIgnoreCase)) continue;
+                using Microsoft.Win32.RegistryKey? appKey = baseKey.OpenSubKey(childName, writable: false);
+                if (appKey == null) continue;
+
+                long startTime = Convert.ToInt64(appKey.GetValue("LastUsedTimeStart") ?? 0L);
+                long stopTime = Convert.ToInt64(appKey.GetValue("LastUsedTimeStop") ?? 0L);
+
+                // In Windows CapabilityAccessManager, LastUsedTimeStart > 0 and LastUsedTimeStop == 0 means camera is LIVE right now!
+                if (startTime > 0 && stopTime == 0)
+                {
+                    string readable = childName.Replace('#', '\\');
+                    string shortName = Path.GetFileName(readable);
+                    if (string.IsNullOrWhiteSpace(shortName)) shortName = childName;
+                    RaiseWebcamAlertOnce(shortName);
+                }
+            }
+        }
+
+        private void RaiseWebcamAlertOnce(string appDisplayName)
+        {
+            bool shouldAlert;
+            lock (_alertedWebcamApps)
+            {
+                shouldAlert = _alertedWebcamApps.Add(appDisplayName);
+            }
+
+            if (shouldAlert)
+            {
+                string msg = $"Webcam Monitor: '{appDisplayName}' is actively accessing your camera.";
+                SecurityAlertRaised?.Invoke(this, msg);
+                _notifications?.Notify("Webcam Access Detected", msg, NotificationCategory.VirusThreat, NotificationTone.Warning);
+            }
         }
 
         public void Dispose()

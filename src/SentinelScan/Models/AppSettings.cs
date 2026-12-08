@@ -29,11 +29,31 @@ namespace SentinelScan.Models
         public bool ScanHiddenFiles { get; set; } = true;
         public bool CheckUpdatesOnStartup { get; set; } = true;
 
+        // Malwarebytes-style Advanced Protections
+        public bool ProtectionBruteForce { get; set; } = true;
+        public bool ProtectionTamper { get; set; } = true;
+        public bool ProtectionMalwareAndPup { get; set; } = true;
+        public bool ProtectionAdvancedScriptAndFileless { get; set; } = true;
+        public bool ProtectionRansomware { get; set; } = true;
+        public bool ProtectionExploit { get; set; } = true;
+        public bool ProtectionBlockMaliciousEmailAttachments { get; set; } = true;
+        public bool ProtectionConfigureProtectedApplications { get; set; } = true;
+        public bool ProtectionAdvancedSettings { get; set; } = true;
+        public bool ProtectionPlayMode { get; set; } = false;
+        public bool ProtectionWebcamMonitoring { get; set; } = false;
+
+        // Real Notifications
+        public bool EnableRealNotifications { get; set; } = true;
+        public bool NotificationVirusThreatEvents { get; set; } = true;
+        public bool NotificationScanEvents { get; set; } = true;
+        public bool NotificationUpdateEvents { get; set; } = true;
+
         public DateTime? LastUpdateCheckUtc { get; set; }
         public List<string> ExcludedDirectories { get; set; } = new List<string>();
         public List<string> RealtimeWatchedFolders { get; set; } = new List<string>();
         public List<BlockedWebTarget> BlockedWebTargets { get; set; } = new List<BlockedWebTarget>();
         public List<string> TrustedWebTargets { get; set; } = new List<string>();
+        public List<string> ProtectedApplications { get; set; } = new List<string>();
 
         public long TotalFilesScannedLifetime { get; set; } = 0;
         public int LastScanFilesScanned { get; set; } = 0;
