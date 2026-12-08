@@ -29,72 +29,84 @@ namespace SentinelScan.Services
         public event EventHandler<RealtimeEvent>? EventLogged;
         public event EventHandler? StatusChanged;
 
-        public RealtimeMonitorService(AppDataStore store, HeuristicScannerService scanner, QuarantineService quarantine)
+        public RealtimeMonitorService(
+            AppDataStore store,
+            HeuristicScannerService scanner,
+            QuarantineService quarantine)
         {
             _store = store;
             _scanner = scanner;
             _quarantine = quarantine;
         }
 
-        public void Start()
+        public List<RealtimeEvent> GetRecentEvents()
         {
-            if (IsRunning) return;
-
             lock (_syncLock)
             {
-                _watchers.Clear();
-                _eventLog.Clear();
-                _recentEvents.Clear();
+                return new List<RealtimeEvent>(_eventLog);
+            }
+        }
 
-                foreach (string folder in _store.Settings.RealtimeWatchedFolders)
+        public void ClearLog()
+        {
+            lock (_syncLock)
+            {
+                _eventLog.Clear();
+            }
+        }
+
+        public void Start()
+        {
+            Stop();
+
+            foreach (string folder in _store.Settings.RealtimeWatchedFolders)
+            {
+                if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
                 {
-                    if (Directory.Exists(folder))
-                    {
-                        var watcher = new FileSystemWatcher(folder)
-                        {
-                            IncludeSubdirectories = true,
-                            NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
-                            EnableRaisingEvents = true
-                        };
-                        watcher.Changed += OnFileChanged;
-                        watcher.Created += OnFileChanged;
-                        watcher.Deleted += OnFileChanged;
-                        watcher.Renamed += OnFileRenamed;
-                        _watchers.Add(watcher);
-                    }
+                    continue;
                 }
 
-                IsRunning = true;
-                StatusChanged?.Invoke(this, EventArgs.Empty);
+                try
+                {
+                    var watcher = new FileSystemWatcher(folder)
+                    {
+                        IncludeSubdirectories = true,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime
+                    };
+
+                    watcher.Created += OnFileChanged;
+                    watcher.Changed += OnFileChanged;
+                    watcher.Renamed += OnFileRenamed;
+                    watcher.EnableRaisingEvents = true;
+                    _watchers.Add(watcher);
+                }
+                catch
+                {
+                    // Skip inaccessible folders
+                }
             }
+
+            IsRunning = _watchers.Count > 0;
+            StatusChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public void Stop()
         {
-            if (!IsRunning) return;
-
-            lock (_syncLock)
+            foreach (FileSystemWatcher watcher in _watchers)
             {
-                foreach (var w in _watchers)
+                try
                 {
-                    w.EnableRaisingEvents = false;
-                    w.Changed -= OnFileChanged;
-                    w.Created -= OnFileChanged;
-                    w.Deleted -= OnFileChanged;
-                    w.Renamed -= OnFileRenamed;
-                    try
-                    {
-                        w.Dispose();
-                    }
-                    catch
-                    {
-                        // Ignore dispose exception
-                    }
+                    watcher.EnableRaisingEvents = false;
+                    watcher.Dispose();
                 }
-                _watchers.Clear();
-                IsRunning = false;
-                StatusChanged?.Invoke(this, EventArgs.Empty);
+                catch
+                {
+                    // Ignore dispose exception
+                }
             }
+            _watchers.Clear();
+            IsRunning = false;
+            StatusChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private void OnFileChanged(object sender, FileSystemEventArgs e)
@@ -144,95 +156,117 @@ namespace SentinelScan.Services
             return false;
         }
 
-        private async void QueueInspection(string fullPath, string changeType)
+        private void QueueInspection(string fullPath, string eventType)
         {
+            if (string.IsNullOrWhiteSpace(fullPath))
+            {
+                return;
+            }
+
+            if (fullPath.StartsWith(_store.BaseDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             if (IsHarmlessCacheChurn(fullPath))
             {
                 return;
             }
 
-            // Throttle duplicate rapid events
-            if (_recentEvents.TryGetValue(fullPath, out DateTime last))
+            DateTime now = DateTime.UtcNow;
+            if (_recentEvents.TryGetValue(fullPath, out DateTime prev) && (now - prev).TotalSeconds < 3.0)
             {
-                if ((DateTime.UtcNow - last).TotalMilliseconds < 850)
+                return;
+            }
+            _recentEvents[fullPath] = now;
+
+            Task.Run(async () =>
+            {
+                await Task.Delay(380).ConfigureAwait(false);
+
+                if (!File.Exists(fullPath))
                 {
                     return;
                 }
-            }
-            _recentEvents[fullPath] = DateTime.UtcNow;
 
-            await Task.Run(async () =>
-            {
-                try
+                InspectedFileRecord? rec = _scanner.InspectSingleFileDetailed(fullPath);
+                if (rec == null)
                 {
-                    // Check Malwarebytes-style protections
-                    bool isBlockedByPlayMode = _store.Settings.ProtectionPlayMode;
-                    if (isBlockedByPlayMode)
-                    {
-                        // Play mode: pause background tasks/alerts
-                        return;
-                    }
+                    return;
+                }
 
-                    // Realtime Scan & Quarantine
-                    ScanResult result = await _scanner.ScanFileAsync(fullPath, ScanMode.Realtime);
-                    RealtimeEvent evt = new RealtimeEvent
+                RealtimeEvent evt;
+
+                if (rec.LinkedFinding == null)
+                {
+                    evt = new RealtimeEvent
                     {
-                        Timestamp = DateTime.UtcNow,
-                        FilePath = fullPath,
-                        ChangeType = changeType,
-                        Severity = result.Severity,
-                        Findings = result.Findings,
-                        Quarantined = false,
-                        Message = result.Message
+                        TimestampLocal = DateTime.Now,
+                        EventType = eventType,
+                        FilePath = rec.FilePath,
+                        FileName = rec.FileName,
+                        FileCategory = rec.FileCategory,
+                        BinaryFormat = rec.BinaryFormat,
+                        FileSizeBytes = rec.FileSizeBytes,
+                        Status = rec.Outcome == InspectedFileOutcome.TrustedAllowlist ? "Trusted" : "Clean",
+                        Severity = null,
+                        RiskScore = 0,
+                        Entropy = rec.Entropy,
+                        Sha256 = rec.Sha256,
+                        RuleName = rec.RuleName,
+                        Detail = rec.Reason,
+                        ActionTaken = rec.ActionTaken,
+                        Quarantined = false
                     };
-
-                    // Malware & PUP protection / Ransomware / Exploit / Advanced Script/Fileless
-                    if (result.Severity.HasValue && result.Severity != ScanSeverity.Clean)
-                    {
-                        // Check Notification settings
-                        bool notify = _store.Settings.EnableRealNotifications && _store.Settings.NotificationVirusThreatEvents;
-                        if (notify)
-                        {
-                            // In-app toast / OS notification logic (simplified for this context)
-                            // In a real app, we'd call a NotificationService or MainWindow.ShowToast()
-                            // Here we trigger the EventLogged which MainWindow/RealtimeView listens to
-                        }
-
-                        if (_store.Settings.AutoQuarantineCriticalRealtime && result.Severity == ScanSeverity.Critical)
-                        {
-                            bool quarantined = await _quarantine.IsolateAsync(fullPath, result);
-                            evt.Quarantined = quarantined;
-                            if (quarantined)
-                            {
-                                evt.Message = $"Critical threat isolated: {result.Message}";
-                            }
-                        }
-                    }
-
-                    lock (_syncLock)
-                    {
-                        _eventLog.Insert(0, evt);
-                        if (_eventLog.Count > 300)
-                        {
-                            _eventLog.RemoveRange(300, _eventLog.Count - 300);
-                        }
-                    }
-
-                    EventLogged?.Invoke(this, evt);
                 }
-                catch (Exception ex)
+                else
                 {
-                    // Log silently or handle
-                }
-            });
-        }
+                    ScanFinding finding = rec.LinkedFinding;
+                    bool wasQuarantined = false;
+                    string actionNote = "Alert raised · File left untouched awaiting user review";
 
-        public List<RealtimeEvent> GetEventLog()
-        {
-            lock (_syncLock)
-            {
-                return new List<RealtimeEvent>(_eventLog);
-            }
+                    if (finding.Severity == ThreatSeverity.Critical && _store.Settings.AutoQuarantineCriticalRealtime)
+                    {
+                        _quarantine.QuarantineFile(fullPath, finding.RuleName, finding.Severity, out string? qErr);
+                        if (string.IsNullOrEmpty(qErr))
+                        {
+                            wasQuarantined = true;
+                            actionNote = "Auto-quarantined immediately into encrypted .qvault container";
+                        }
+                    }
+
+                    evt = new RealtimeEvent
+                    {
+                        TimestampLocal = DateTime.Now,
+                        EventType = eventType,
+                        FilePath = rec.FilePath,
+                        FileName = rec.FileName,
+                        FileCategory = rec.FileCategory,
+                        BinaryFormat = rec.BinaryFormat,
+                        FileSizeBytes = rec.FileSizeBytes,
+                        Status = wasQuarantined ? "Quarantined" : $"Risk ({finding.Severity})",
+                        Severity = finding.Severity,
+                        RiskScore = finding.RiskScore,
+                        Entropy = finding.Entropy,
+                        Sha256 = finding.Sha256,
+                        RuleName = finding.RuleName,
+                        Detail = finding.Reason,
+                        ActionTaken = actionNote,
+                        Quarantined = wasQuarantined
+                    };
+                }
+
+                lock (_syncLock)
+                {
+                    _eventLog.Insert(0, evt);
+                    if (_eventLog.Count > 300)
+                    {
+                        _eventLog.RemoveRange(300, _eventLog.Count - 300);
+                    }
+                }
+
+                EventLogged?.Invoke(this, evt);
+            });
         }
 
         public void Dispose()
