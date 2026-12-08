@@ -154,6 +154,42 @@ namespace SentinelScan.Services
                     Severity = ThreatSeverity.Low,
                     Description = "Flags PE binaries whose Shannon byte entropy exceeds threshold, indicating heavy packing or encryption.",
                     Enabled = true
+                },
+                new DetectionRule
+                {
+                    Id = "HEUR.ScriptFileless",
+                    Name = "Advanced Script & Fileless Payload",
+                    Category = "Script & Fileless",
+                    Severity = ThreatSeverity.High,
+                    Description = "Detects obfuscated PowerShell/VBScript/WSH/Bash fileless stagers (-EncodedCommand, IEX DownloadString, mshta, ProcessHollowing).",
+                    Enabled = true
+                },
+                new DetectionRule
+                {
+                    Id = "HEUR.RansomwareShadowWipe",
+                    Name = "Ransomware Shadow Copy / Backup Wipe",
+                    Category = "Ransomware Shield",
+                    Severity = ThreatSeverity.Critical,
+                    Description = "Detects scripts or commands attempting to delete Volume Shadow Copies (vssadmin, wbadmin, bcdedit recoveryenabled no).",
+                    Enabled = true
+                },
+                new DetectionRule
+                {
+                    Id = "HEUR.MaliciousEmailAttachment",
+                    Name = "Malicious Email Attachment (.eml / .msg)",
+                    Category = "Email Shield",
+                    Severity = ThreatSeverity.High,
+                    Description = "Scans downloaded .eml and .msg email files for embedded executable/script attachments (.exe, .scr, .hta, .vbs, .js).",
+                    Enabled = true
+                },
+                new DetectionRule
+                {
+                    Id = "HEUR.MalwarePupArtifact",
+                    Name = "PUP, Adware & Bundler Signature",
+                    Category = "Malware & PUP",
+                    Severity = ThreatSeverity.Medium,
+                    Description = "Flags known potentially unwanted program (PUP), browser hijacker, coin-miner, and adware installer artifacts.",
+                    Enabled = true
                 }
             };
         }

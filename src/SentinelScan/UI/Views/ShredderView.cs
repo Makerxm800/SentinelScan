@@ -173,7 +173,7 @@ namespace SentinelScan.UI.Views
             rootStack.Children.Add(headerStack);
             rootStack.Children.Add(_cardBorder);
 
-            Content = new ScrollViewer { Content = rootStack };
+            Content = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = rootStack });
             ApplyTheme(ThemeManager.Current);
         }
 

@@ -628,7 +628,8 @@ namespace SentinelScan.Services
             }
 
             // 5. Ransomware Note Naming Artifact
-            if (_definitions.IsRuleEnabled("HEUR.RansomNotePattern") &&
+            if (_store.Settings.ProtectionRansomware &&
+                _definitions.IsRuleEnabled("HEUR.RansomNotePattern") &&
                 (string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(extension, ".hta", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(extension, ".html", StringComparison.OrdinalIgnoreCase)) &&
@@ -646,6 +647,105 @@ namespace SentinelScan.Services
                             "Filename matches known ransomware extortion / recovery instruction note naming pattern.",
                             ThreatSeverity.Critical, 0.0, EnsureHash(info.FullName, sha256));
                     }
+                }
+            }
+
+            // 5b. Ransomware Shadow Copy / Backup Wipe Script Detection
+            if (_store.Settings.ProtectionRansomware &&
+                _definitions.IsRuleEnabled("HEUR.RansomwareShadowWipe") &&
+                ScriptExtensions.Contains(extension) &&
+                length > 16 && length <= 512 * 1024)
+            {
+                string scriptText = ReadSampleText(info.FullName, 16384);
+                if (scriptText.Contains("vssadmin", StringComparison.OrdinalIgnoreCase) && scriptText.Contains("delete shadows", StringComparison.OrdinalIgnoreCase) ||
+                    scriptText.Contains("wmic shadowcopy delete", StringComparison.OrdinalIgnoreCase) ||
+                    scriptText.Contains("wbadmin delete catalog", StringComparison.OrdinalIgnoreCase) ||
+                    (scriptText.Contains("bcdedit", StringComparison.OrdinalIgnoreCase) && scriptText.Contains("recoveryenabled no", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return BuildRiskRecord(
+                        info, category, binFormat,
+                        "HEUR.RansomwareShadowWipe",
+                        "Heur.Ransomware.ShadowCopyWipe",
+                        "Script contains ransomware recovery-inhibition commands attempting to wipe Volume Shadow Copies or disable OS boot recovery.",
+                        ThreatSeverity.Critical, 0.0, EnsureHash(info.FullName, sha256));
+                }
+            }
+
+            // 5c. Advanced Script & Fileless Stager Inspection
+            if (_store.Settings.ProtectionAdvancedScriptAndFileless &&
+                _definitions.IsRuleEnabled("HEUR.ScriptFileless") &&
+                ScriptExtensions.Contains(extension) &&
+                length > 20 && length <= 512 * 1024)
+            {
+                string scriptText = ReadSampleText(info.FullName, 16384);
+                bool hasEncodedPs = scriptText.Contains("-EncodedCommand", StringComparison.OrdinalIgnoreCase) ||
+                                    scriptText.Contains("FromBase64String", StringComparison.OrdinalIgnoreCase);
+                bool hasDownloadCradle = (scriptText.Contains("DownloadString", StringComparison.OrdinalIgnoreCase) ||
+                                           scriptText.Contains("DownloadData", StringComparison.OrdinalIgnoreCase) ||
+                                           scriptText.Contains("Invoke-Expression", StringComparison.OrdinalIgnoreCase) ||
+                                           scriptText.Contains("IEX(", StringComparison.OrdinalIgnoreCase)) &&
+                                          (scriptText.Contains("Net.WebClient", StringComparison.OrdinalIgnoreCase) ||
+                                           scriptText.Contains("http://", StringComparison.OrdinalIgnoreCase) ||
+                                           scriptText.Contains("https://", StringComparison.OrdinalIgnoreCase));
+                bool hasWshDropper = scriptText.Contains("WScript.Shell", StringComparison.OrdinalIgnoreCase) &&
+                                     scriptText.Contains("ADODB.Stream", StringComparison.OrdinalIgnoreCase);
+
+                if ((hasEncodedPs && hasDownloadCradle) || hasWshDropper)
+                {
+                    return BuildRiskRecord(
+                        info, category, binFormat,
+                        "HEUR.ScriptFileless",
+                        "Heur.Fileless.ScriptStager",
+                        "Script exhibits fileless in-memory execution stager patterns (encoded cradle / WSH stream dropper).",
+                        ThreatSeverity.High, 0.0, EnsureHash(info.FullName, sha256));
+                }
+            }
+
+            // 5d. Block Potentially Malicious Email Attachments (.eml / .msg)
+            if (_store.Settings.ProtectionBlockMaliciousEmailAttachments &&
+                _definitions.IsRuleEnabled("HEUR.MaliciousEmailAttachment") &&
+                (string.Equals(extension, ".eml", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(extension, ".msg", StringComparison.OrdinalIgnoreCase)) &&
+                length > 64 && length <= 16 * 1024 * 1024)
+            {
+                string mailSample = ReadSampleText(info.FullName, 65536);
+                string[] riskyAttachmentPatterns =
+                {
+                    ".exe\"", ".scr\"", ".hta\"", ".vbs\"", ".vbe\"", ".js\"", ".jse\"", ".wsf\"", ".bat\"", ".cmd\"", ".ps1\"", ".iso\""
+                };
+                foreach (string pat in riskyAttachmentPatterns)
+                {
+                    if (mailSample.Contains("filename=", StringComparison.OrdinalIgnoreCase) &&
+                        mailSample.Contains(pat, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return BuildRiskRecord(
+                            info, "Email Message", $"Email Container ({extension.ToLowerInvariant()})",
+                            "HEUR.MaliciousEmailAttachment",
+                            $"Heur.Email.ExecutableAttachment ({pat.Trim('\"')})",
+                            $"Email message contains an embedded executable or script attachment ({pat.Trim('\"')}) commonly used in phishing campaigns.",
+                            ThreatSeverity.High, 0.0, EnsureHash(info.FullName, sha256));
+                    }
+                }
+            }
+
+            // 5e. Malware & PUP / Adware / Miner Naming Heuristics
+            if (_store.Settings.ProtectionMalwareAndPup &&
+                _definitions.IsRuleEnabled("HEUR.MalwarePupArtifact") &&
+                (ExecutableExtensions.Contains(extension) || PeExtensions.Contains(extension)))
+            {
+                string lowerName = fileName.ToLowerInvariant();
+                if (lowerName.Contains("xmrig", StringComparison.Ordinal) ||
+                    lowerName.Contains("cryptominer", StringComparison.Ordinal) ||
+                    lowerName.Contains("kmspico", StringComparison.Ordinal) ||
+                    lowerName.Contains("keygen_patch", StringComparison.Ordinal) ||
+                    lowerName.Contains("adware_installer", StringComparison.Ordinal))
+                {
+                    return BuildRiskRecord(
+                        info, category, binFormat,
+                        "HEUR.MalwarePupArtifact",
+                        "Heur.PUP.UnwantedProgram",
+                        "Executable matches known Potentially Unwanted Program (PUP), unauthorized miner, or crack/bundler naming signature.",
+                        ThreatSeverity.Medium, 0.0, EnsureHash(info.FullName, sha256));
                 }
             }
 

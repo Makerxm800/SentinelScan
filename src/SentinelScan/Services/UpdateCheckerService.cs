@@ -16,7 +16,7 @@ namespace SentinelScan.Services
 {
     public sealed class UpdateCheckerService
     {
-        public const string CurrentVersionString = "6.4.0";
+        public const string CurrentVersionString = "6.5.0";
         public const string RepositoryOwner = "Makerxm800";
         public const string RepositoryName = "SentinelScan";
         public const string ReleasesListApiUrl = "https://api.github.com/repos/Makerxm800/SentinelScan/releases?per_page=8";
@@ -26,10 +26,12 @@ namespace SentinelScan.Services
 
         private static readonly HttpClient SharedHttpClient = CreateHttpClient();
         private readonly AppDataStore _store;
+        private readonly NotificationService? _notifications;
 
-        public UpdateCheckerService(AppDataStore store)
+        public UpdateCheckerService(AppDataStore store, NotificationService? notifications = null)
         {
             _store = store;
+            _notifications = notifications;
         }
 
         private static HttpClient CreateHttpClient()
@@ -85,6 +87,14 @@ namespace SentinelScan.Services
                     RecordCheckTimestamp();
                     if (parsed != null)
                     {
+                        if (parsed.State == UpdateState.UpdateAvailable)
+                        {
+                            _notifications?.Notify(
+                                $"Update v{parsed.LatestVersion} Available",
+                                $"SentinelScan v{parsed.LatestVersion} is ready to install right inside the app.",
+                                NotificationCategory.UpdateEvent,
+                                NotificationTone.Info);
+                        }
                         return parsed;
                     }
                 }
@@ -776,7 +786,7 @@ namespace SentinelScan.Services
                 int rev = v.Revision < 0 ? 0 : v.Revision;
                 return new Version(v.Major, v.Minor, build, rev);
             }
-            return new Version(6, 4, 0, 0);
+            return new Version(6, 5, 0, 0);
         }
 
         private static string GetStringProperty(JsonElement element, string propertyName)

@@ -123,7 +123,7 @@ namespace SentinelScan.UI.Views
                 Padding = new Thickness(12, 10),
                 MaxHeight = 140,
                 IsVisible = false,
-                Child = new ScrollViewer { Content = _notesBlock }
+                Child = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = _notesBlock })
             };
 
             _progressBar = new ProgressBar

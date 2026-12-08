@@ -164,7 +164,7 @@ namespace SentinelScan.UI.Views
             rootStack.Children.Add(_disclaimerCard);
             rootStack.Children.Add(_openDataFolderBtn);
 
-            Content = new ScrollViewer { Content = rootStack };
+            Content = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = rootStack });
             ApplyTheme(ThemeManager.Current);
         }
 

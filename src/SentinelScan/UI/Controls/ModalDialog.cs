@@ -237,11 +237,11 @@ namespace SentinelScan.UI.Controls
                 MaxWidth = 460
             };
 
-            var msgScroll = new ScrollViewer
+            var msgScroll = UiFactory.ApplySmoothScroll(new ScrollViewer
             {
                 MaxHeight = 250,
                 Content = msgText
-            };
+            });
 
             var btnRow = new StackPanel
             {

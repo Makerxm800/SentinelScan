@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Transformation;
+using Avalonia.Threading;
 using SentinelScan.Services;
 using SentinelScan.Themes;
 
@@ -989,6 +990,73 @@ namespace SentinelScan.UI.Controls
         }
     }
 
+    public static class UiFactory
+    {
+        /// <summary>
+        /// Attaches smooth CubicEaseOut inertial mouse-wheel &amp; trackpad scrolling to any ScrollViewer.
+        /// </summary>
+        public static ScrollViewer ApplySmoothScroll(ScrollViewer sv)
+        {
+            double targetY = 0;
+            bool animating = false;
+            DispatcherTimer? timer = null;
+
+            sv.AddHandler(InputElement.PointerWheelChangedEvent, (_, e) =>
+            {
+                // Preserve native smooth pixel scrolling on macOS trackpads when horizontal delta or fractional gesture is active
+                if (Math.Abs(e.Delta.X) > 0.01 && Math.Abs(e.Delta.Y) < 0.01)
+                {
+                    return;
+                }
+
+                double maxScrollY = Math.Max(0, sv.Extent.Height - sv.Viewport.Height);
+                if (maxScrollY <= 0.5)
+                {
+                    return;
+                }
+
+                if (!animating)
+                {
+                    targetY = sv.Offset.Y;
+                }
+
+                double step = e.Delta.Y * 76.0;
+                targetY = Math.Clamp(targetY - step, 0, maxScrollY);
+                e.Handled = true;
+
+                if (timer == null)
+                {
+                    timer = new DispatcherTimer(TimeSpan.FromMilliseconds(14), DispatcherPriority.Render, (_, _) =>
+                    {
+                        double currentY = sv.Offset.Y;
+                        double maxNow = Math.Max(0, sv.Extent.Height - sv.Viewport.Height);
+                        targetY = Math.Clamp(targetY, 0, maxNow);
+
+                        double diff = targetY - currentY;
+                        if (Math.Abs(diff) < 0.65)
+                        {
+                            sv.Offset = new Vector(sv.Offset.X, targetY);
+                            animating = false;
+                            timer?.Stop();
+                            return;
+                        }
+
+                        double nextY = currentY + (diff * 0.28);
+                        sv.Offset = new Vector(sv.Offset.X, nextY);
+                    });
+                }
+
+                if (!animating)
+                {
+                    animating = true;
+                    timer.Start();
+                }
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+            return sv;
+        }
+    }
+
     public sealed class NavRailButton : Border
     {
         public string PageKey { get; }
@@ -1010,8 +1078,9 @@ namespace SentinelScan.UI.Controls
             get => _isSelected;
             set
             {
+                bool changed = _isSelected != value;
                 _isSelected = value;
-                RefreshAppearance();
+                RefreshAppearance(changed);
             }
         }
 
@@ -1024,7 +1093,7 @@ namespace SentinelScan.UI.Controls
                 _label.IsVisible = !value;
                 Width = value ? 46 : double.NaN;
                 Padding = value ? new Thickness(0) : new Thickness(12, 0);
-                RefreshAppearance();
+                RefreshAppearance(false);
             }
         }
 
@@ -1034,7 +1103,7 @@ namespace SentinelScan.UI.Controls
             set
             {
                 _isHorizontalBar = value;
-                RefreshAppearance();
+                RefreshAppearance(false);
             }
         }
 
@@ -1063,13 +1132,29 @@ namespace SentinelScan.UI.Controls
 
             _leftPill = new Border
             {
-                Width = 3,
-                Height = 18,
-                CornerRadius = new CornerRadius(1.5),
+                Width = 3.5,
+                Height = 0,
+                Opacity = 0,
+                CornerRadius = new CornerRadius(2),
                 Background = Brushes.White,
                 Margin = new Thickness(-5, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                IsVisible = false
+                IsVisible = false,
+                Transitions = new Transitions
+                {
+                    new DoubleTransition
+                    {
+                        Property = Layoutable.HeightProperty,
+                        Duration = TimeSpan.FromMilliseconds(210),
+                        Easing = new CubicEaseOut()
+                    },
+                    new DoubleTransition
+                    {
+                        Property = Visual.OpacityProperty,
+                        Duration = TimeSpan.FromMilliseconds(180),
+                        Easing = new CubicEaseOut()
+                    }
+                }
             };
 
             _contentRow = new StackPanel
@@ -1099,13 +1184,29 @@ namespace SentinelScan.UI.Controls
 
             _bottomPill = new Border
             {
-                Width = 22,
+                Width = 0,
                 Height = 2.5,
+                Opacity = 0,
                 CornerRadius = new CornerRadius(1.5),
                 Background = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 2),
-                IsVisible = false
+                IsVisible = false,
+                Transitions = new Transitions
+                {
+                    new DoubleTransition
+                    {
+                        Property = Layoutable.WidthProperty,
+                        Duration = TimeSpan.FromMilliseconds(220),
+                        Easing = new CubicEaseOut()
+                    },
+                    new DoubleTransition
+                    {
+                        Property = Visual.OpacityProperty,
+                        Duration = TimeSpan.FromMilliseconds(180),
+                        Easing = new CubicEaseOut()
+                    }
+                }
             };
             Grid.SetRow(_bottomPill, 1);
 
@@ -1119,21 +1220,83 @@ namespace SentinelScan.UI.Controls
                 {
                     _isHovered = hovered;
                     RenderTransform = pressed ? UiAnim.Pressed : (hovered ? UiAnim.Hover : UiAnim.Identity);
-                    RefreshAppearance();
+                    RefreshAppearance(false);
                 },
                 _ => Selected?.Invoke(this, PageKey));
 
-            RefreshAppearance();
+            RefreshAppearance(false);
         }
 
-        public void RefreshAppearance()
+        public void RefreshAppearance() => RefreshAppearance(false);
+
+        private void RefreshAppearance(bool animateSelect)
         {
             ThemePalette p = ThemeManager.Current;
-            _leftPill.IsVisible = _isSelected && !_compact && !_isHorizontalBar;
-            _bottomPill.IsVisible = _isSelected && _isHorizontalBar;
+            bool showLeft = _isSelected && !_compact && !_isHorizontalBar;
+            bool showBottom = _isSelected && (_isHorizontalBar || _compact);
+
             _contentRow.HorizontalAlignment = (_compact || _isHorizontalBar)
                 ? HorizontalAlignment.Center
                 : HorizontalAlignment.Left;
+
+            if (showLeft)
+            {
+                _leftPill.IsVisible = true;
+                if (animateSelect)
+                {
+                    _leftPill.Height = 4;
+                    _leftPill.Opacity = 0.25;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (_isSelected)
+                        {
+                            _leftPill.Height = 19;
+                            _leftPill.Opacity = 1.0;
+                        }
+                    });
+                }
+                else
+                {
+                    _leftPill.Height = 19;
+                    _leftPill.Opacity = 1.0;
+                }
+            }
+            else
+            {
+                _leftPill.Height = 0;
+                _leftPill.Opacity = 0;
+                _leftPill.IsVisible = false;
+            }
+
+            if (showBottom)
+            {
+                _bottomPill.IsVisible = true;
+                double targetW = _compact ? 18 : 26;
+                if (animateSelect)
+                {
+                    _bottomPill.Width = 4;
+                    _bottomPill.Opacity = 0.25;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (_isSelected)
+                        {
+                            _bottomPill.Width = targetW;
+                            _bottomPill.Opacity = 1.0;
+                        }
+                    });
+                }
+                else
+                {
+                    _bottomPill.Width = targetW;
+                    _bottomPill.Opacity = 1.0;
+                }
+            }
+            else
+            {
+                _bottomPill.Width = 0;
+                _bottomPill.Opacity = 0;
+                _bottomPill.IsVisible = false;
+            }
 
             if (_isSelected)
             {

@@ -29,6 +29,7 @@ namespace SentinelScan.UI.Views
         private readonly HeuristicScannerService _scanner;
         private readonly QuarantineService _quarantine;
         private readonly DefinitionsService _definitions;
+        private readonly NotificationService? _notifications;
 
         private readonly TextBlock _titleBlock;
         private readonly TextBlock _subtitleBlock;
@@ -115,12 +116,14 @@ namespace SentinelScan.UI.Views
             AppDataStore store,
             HeuristicScannerService scanner,
             QuarantineService quarantine,
-            DefinitionsService definitions)
+            DefinitionsService definitions,
+            NotificationService? notifications = null)
         {
             _store = store;
             _scanner = scanner;
             _quarantine = quarantine;
             _definitions = definitions;
+            _notifications = notifications;
 
             var rootGrid = new Grid
             {
@@ -347,12 +350,12 @@ namespace SentinelScan.UI.Views
 
             var listBody = new Grid();
             listBody.Children.Add(_emptyStatePanel);
-            listBody.Children.Add(new ScrollViewer
+            listBody.Children.Add(UiFactory.ApplySmoothScroll(new ScrollViewer
             {
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Content = _rowsPanel
-            });
+            }));
             Grid.SetRow(listBody, 1);
 
             listOuterGrid.Children.Add(_listHeaderBar);
@@ -549,11 +552,11 @@ namespace SentinelScan.UI.Views
                 MinWidth = 320,
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                Child = new ScrollViewer
+                Child = UiFactory.ApplySmoothScroll(new ScrollViewer
                 {
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     Content = inspectorStack
-                }
+                })
             };
             Grid.SetColumn(_inspectorCard, 2);
 
@@ -766,6 +769,26 @@ namespace SentinelScan.UI.Views
 
                 LiveStatsUpdated?.Invoke(this, (summary.FilesScanned, summary.Findings.Count, summary.CriticalCount));
                 StatusMessageChanged?.Invoke(this, $"{stateTitle}: {summary.FilesScanned:N0} files scanned, {summary.Findings.Count} risk(s).");
+
+                if (!summary.WasCancelled)
+                {
+                    if (summary.Findings.Count > 0)
+                    {
+                        _notifications?.Notify(
+                            $"Scan Completed — {summary.Findings.Count} Risk(s) Found",
+                            $"Inspected {summary.FilesScanned:N0} files in {summary.Duration.TotalSeconds:F1}s. Review Detected Risks to quarantine or trust.",
+                            NotificationCategory.ScanEvent,
+                            summary.CriticalCount > 0 ? NotificationTone.Danger : NotificationTone.Warning);
+                    }
+                    else
+                    {
+                        _notifications?.Notify(
+                            "Scan Completed — System Clean",
+                            $"Verified {summary.FilesScanned:N0} files in {summary.Duration.TotalSeconds:F1}s with 0 threats detected.",
+                            NotificationCategory.ScanEvent,
+                            NotificationTone.Success);
+                    }
+                }
             }
             catch (OperationCanceledException)
             {

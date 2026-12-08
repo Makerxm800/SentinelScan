@@ -114,6 +114,25 @@ namespace SentinelScan.Services
             {
                 settings.ExcludedDirectories.Add(QuarantineDirectory);
             }
+
+            if (settings.ProtectedApplications == null)
+            {
+                settings.ProtectedApplications = new List<string>();
+            }
+
+            if (settings.ProtectedApplications.Count == 0)
+            {
+                settings.ProtectedApplications.Add("chrome");
+                settings.ProtectedApplications.Add("msedge");
+                settings.ProtectedApplications.Add("firefox");
+                settings.ProtectedApplications.Add("safari");
+                settings.ProtectedApplications.Add("brave");
+                settings.ProtectedApplications.Add("winword");
+                settings.ProtectedApplications.Add("excel");
+                settings.ProtectedApplications.Add("powerpnt");
+                settings.ProtectedApplications.Add("acrord32");
+                settings.ProtectedApplications.Add("acrobat");
+            }
         }
 
         public void SaveSettings(AppSettings? settings = null)
