@@ -41,7 +41,7 @@ Download the ready-to-run standalone app directly from **[GitHub Releases](https
 ![Settings — Appearance theme grid](docs/images/03-settings-appearance.png)
 ![Settings — Updates, one switch](docs/images/04-settings-updates.png)
 ![Settings — Storage & Portable](docs/images/05-settings-storage.png)
-![Info page](docs/images/07-info.png)
+![Settings — About SentinelScan](docs/images/07-info.png)
 ![Daylight light theme](docs/images/08-daylight-dashboard.png)
 ![Violet theme](docs/images/09-violet-dashboard.png)
 ![Window controls and typed X, dark and light](docs/images/13-x-window-controls-closeup.png)
