@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using Avalonia;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace SentinelScan.Themes
 {
@@ -148,8 +150,12 @@ namespace SentinelScan.Themes
             }
         };
 
+        // Simple, curated set: Device (follows the OS) + 5 dark + 1 light.
+        // The themes themselves are the picker (Settings swatch grid,
+        // exactly one card selected) — no separate Dark/Light control.
         public static readonly string[] ThemeNames = new[]
         {
+            "Device",
             "Midnight",
             "Carbon",
             "Nord",
@@ -158,12 +164,23 @@ namespace SentinelScan.Themes
             "Daylight"
         };
 
+        /// <summary>What the user picked ("Device" stays "Device").</summary>
+        public static string SelectedName { get; private set; } = "Midnight";
+
+        /// <summary>The palette actually in use (Device resolved).</summary>
         public static ThemePalette Current { get; private set; } = Palettes["Midnight"];
 
         public static event EventHandler? ThemeChanged;
 
+        private static bool _deviceHooked;
+
         public static ThemePalette GetPalette(string? name)
         {
+            if (string.Equals(name, "Device", StringComparison.OrdinalIgnoreCase))
+            {
+                return ResolveDevicePalette();
+            }
+
             if (!string.IsNullOrWhiteSpace(name) && Palettes.TryGetValue(name, out ThemePalette? palette))
             {
                 return palette;
@@ -171,14 +188,74 @@ namespace SentinelScan.Themes
             return Palettes["Midnight"];
         }
 
+        private static ThemePalette ResolveDevicePalette()
+        {
+            try
+            {
+                ThemeVariant? actual = Application.Current?.ActualThemeVariant;
+                if (actual == ThemeVariant.Light)
+                {
+                    return Palettes["Daylight"];
+                }
+            }
+            catch
+            {
+                // No app yet (tests/headless): fall through to dark default
+            }
+            return Palettes["Midnight"];
+        }
+
         public static void SetTheme(string? name)
         {
-            ThemePalette next = GetPalette(name);
-            if (!string.Equals(Current.Name, next.Name, StringComparison.OrdinalIgnoreCase))
+            string selected = string.IsNullOrWhiteSpace(name) ? "Midnight" : name.Trim();
+            if (!string.Equals(selected, "Device", StringComparison.OrdinalIgnoreCase) &&
+                !Palettes.ContainsKey(selected))
             {
-                Current = next;
+                selected = "Midnight"; // migrate any removed/unknown saved theme
+            }
+            else if (Palettes.TryGetValue(selected, out ThemePalette? known))
+            {
+                selected = known.Name;
+            }
+            else
+            {
+                selected = "Device";
+            }
+
+            ThemePalette next = GetPalette(selected);
+            bool changed = !string.Equals(SelectedName, selected, StringComparison.OrdinalIgnoreCase) ||
+                           !string.Equals(Current.Name, next.Name, StringComparison.OrdinalIgnoreCase);
+            SelectedName = selected;
+            Current = next;
+            HookDeviceVariantChanges();
+            if (changed)
+            {
                 ThemeChanged?.Invoke(null, EventArgs.Empty);
             }
+        }
+
+        private static void HookDeviceVariantChanges()
+        {
+            if (_deviceHooked || Application.Current == null)
+            {
+                return;
+            }
+
+            _deviceHooked = true;
+            Application.Current.ActualThemeVariantChanged += (_, _) =>
+            {
+                if (!string.Equals(SelectedName, "Device", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                ThemePalette next = ResolveDevicePalette();
+                if (!string.Equals(Current.Name, next.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    Current = next;
+                    ThemeChanged?.Invoke(null, EventArgs.Empty);
+                }
+            };
         }
     }
 }
