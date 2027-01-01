@@ -77,6 +77,7 @@ namespace SentinelScan.UI.Views
         private readonly ComboBox _maxFileSizeCombo;
         private readonly ListBox _exclusionsList;
         private TextBlock? _portableStatusText;
+        private SettingToggleCard? _portableToggle;
         private TextBlock? _storagePathText;
 
         private readonly Control _protectionPage;
@@ -566,30 +567,35 @@ namespace SentinelScan.UI.Views
             stack.Children.Add(MakeHeading("Storage & Portable Mode"));
             stack.Children.Add(MakeCaption("Everything SentinelScan stores — settings, history, quarantine, scan cache, logs, update staging — lives in one data folder."));
 
-            string modeTitle = _store.IsPortable ? "Portable mode is ON" : "Installed mode (data in your profile)";
+            string modeTitle = _store.IsPortable ? "Portable mode is ON" : "Official mode (installed, data in your profile)";
             string modeBody = _store.IsPortable
                 ? $"Data folder: {_store.BaseDirectory}\nBeside the app, so you can carry SentinelScan on a USB drive. Your user profile is not touched. Updates stay portable."
                 : $"Data folder: {_store.BaseDirectory}\nTurn portable mode on to keep everything in a {AppDataStore.PortableDirectoryName} folder beside the app instead (USB-friendly, profile untouched).";
             stack.Children.Add(MakeInfoCard(modeTitle, modeBody, out _storagePathText));
 
-            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
-            var togglePortableBtn = new ActionButton(
-                _store.IsPortable ? "Turn portable mode off" : "Turn portable mode on",
-                SvgIcons.Folder, ActionButtonStyle.PrimaryBlue, 216, 38)
-            { Margin = new Thickness(0, 0, 10, 8) };
-            togglePortableBtn.Clicked += (_, _) =>
+            // Official mode is the normal mode; portable is a Settings toggle (like Pinloom).
+            var portableToggle = new SettingToggleCard(
+                "Portable mode",
+                "Off = official mode, data in your user profile. On = everything in SentinelScan-data beside the app (USB-friendly, profile untouched, updates stay portable). Applies on next launch.",
+                SvgIcons.Folder,
+                _store.IsPortable);
+            bool portableBusy = false;
+            portableToggle.Toggled += (_, on) =>
             {
-                (bool ok, string message) = _store.IsPortable
-                    ? _store.DisablePortableMode()
-                    : _store.EnablePortableMode();
-                if (_portableStatusText != null)
+                if (portableBusy) return;
+                portableBusy = true;
+                try
                 {
-                    _portableStatusText.Text = message;
+                    (bool ok, string message) = on ? _store.EnablePortableMode() : _store.DisablePortableMode();
+                    if (_portableStatusText != null) _portableStatusText.Text = message;
+                    if (!ok) portableToggle.IsChecked = _store.IsPortable;
                 }
-                togglePortableBtn.IsActionEnabled = !ok;
+                finally { portableBusy = false; }
             };
-            _buttons.Add(togglePortableBtn);
-            btnRow.Children.Add(togglePortableBtn);
+            _portableToggle = portableToggle;
+            stack.Children.Add(portableToggle);
+
+            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
 
             var openDataBtn = new ActionButton("Open data folder", null, ActionButtonStyle.Surface, 162, 38)
             { Margin = new Thickness(0, 0, 10, 8) };
@@ -673,7 +679,7 @@ namespace SentinelScan.UI.Views
             var stack = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 8, 0) };
             stack.Children.Add(MakeHeading("About SentinelScan"));
             string osLabel = OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : "Desktop";
-            string modeLabel = _store.IsPortable ? "Portable" : "Installed";
+            string modeLabel = _store.IsPortable ? "Portable mode" : "Official mode";
             stack.Children.Add(MakeCaption($"Version {UpdateCheckerService.CurrentVersionString}  ·  {osLabel}  ·  {modeLabel}  ·  Free & open source (MIT)"));
             stack.Children.Add(MakeInfoCard("Private by design",
                 "Zero telemetry. No data collection, no account, no tracking, no ads. Your files are inspected on this device only — nothing is uploaded. The only network calls are the ones you can see: update checks (Settings -> Updates) and Web Shield monitoring you control.", out _));
@@ -682,7 +688,7 @@ namespace SentinelScan.UI.Views
             stack.Children.Add(MakeInfoCard($"What's new in v{UpdateCheckerService.CurrentVersionString}",
                 "Dashboard protection hero and whole-app restyle, much faster Quick/Deep scans, exactly one update toggle, portable mode, simple whole-app themes, typed two-line X with remade window controls, new settings gear and CPU Processes icon — and this About section in Settings, not a tab.", out _));
             stack.Children.Add(MakeInfoCard("Where your data lives",
-                $"{(_store.IsPortable ? "Portable mode is on" : "Installed mode")}. Settings, history, quarantine, scan cache and logs live in:\n{_store.BaseDirectory}", out _));
+                $"{(_store.IsPortable ? "Portable mode is on" : "Official mode (installed)")}. Settings, history, quarantine, scan cache and logs live in:\n{_store.BaseDirectory}", out _));
             stack.Children.Add(MakeInfoCard("Honest limits",
                 "Heuristic detection flags strong threat patterns; no scanner catches everything. SentinelScan works alongside Windows Defender / macOS XProtect, not instead of them. Builds are unsigned/unnotarized, so your OS may warn on first launch.", out _));
             var releasesBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 196, 38);
@@ -957,6 +963,7 @@ namespace SentinelScan.UI.Views
             _detectPackedToggle.ApplyTheme(p);
             _scanHiddenToggle.ApplyTheme(p);
             _checkUpdatesStartupToggle.ApplyTheme(p);
+            _portableToggle?.ApplyTheme(p);
 
             _bruteForceToggle.ApplyTheme(p);
             _tamperToggle.ApplyTheme(p);
