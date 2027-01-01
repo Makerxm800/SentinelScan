@@ -11,6 +11,7 @@ using Avalonia.Media;
 using Avalonia.Media.Transformation;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -38,18 +39,17 @@ namespace SentinelScan.UI
         private readonly Border _shieldPill;
         private readonly Border _shieldDot;
         private readonly TextBlock _shieldPillText;
-        private readonly ActionButton _updateHeaderBtn;
-        private readonly ActionButton _settingsBtn;
-
-        private readonly Border _topbarBorder;
-        private readonly WrapPanel _topbarWrap;
+        private readonly TextBlock _brandTitle;
+        private readonly TextBlock _brandSub;
+        private readonly CircleIconButton _infoBtn;
+        private readonly CircleIconButton _settingsBtn;
+        private readonly WindowControlButton _minBtn;
+        private readonly WindowControlButton _maxBtn;
+        private readonly WindowControlButton _closeBtn;
 
         private readonly Border _sidebarBorder;
         private readonly StackPanel _sidebarStack;
-
-        private readonly Border _bottomDockHost;
-        private readonly Border _bottomDockPill;
-        private readonly WrapPanel _bottomDockWrap;
+        private bool _sidebarCompact;
 
         private readonly Border _contentHost;
         private readonly Border _animatedPageWrapper;
@@ -98,18 +98,48 @@ namespace SentinelScan.UI
             MinHeight = 650;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Icon = AppIconLoader.GetWindowIcon();
+            // Custom window chrome: ONE set of remade − □ × controls in the
+            // header, frame/titlebar follows theme, no native double set.
+            // macOS keeps its native traffic lights (also one set only).
+            ExtendClientAreaToDecorationsHint = true;
+            ExtendClientAreaTitleBarHeightHint = -1;
+            ExtendClientAreaChromeHints = Avalonia.Platform.ExtendClientAreaChromeHints.NoChrome;
 
             var shellGrid = new Grid
             {
-                RowDefinitions = new RowDefinitions("56,Auto,*,Auto,28")
+                RowDefinitions = new RowDefinitions("56,*,28")
             };
 
-            // 1. Streamlined Top Header Bar (brand lives cleanly in OS titlebar; right side shows Shield Pill + Updates + Settings)
+            // 1. Header: brand left; shield status + Info + circular gear
+            // (Settings) right. Updates live in Settings -> Updates only.
             var headerGrid = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                Margin = new Thickness(20, 0)
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+                Margin = new Thickness(OperatingSystem.IsMacOS() ? 84 : 20, 0, 0, 0)
             };
+
+            _brandTitle = new TextBlock
+            {
+                Text = "SentinelScan",
+                FontSize = 16,
+                FontWeight = FontWeight.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _brandSub = new TextBlock
+            {
+                Text = $"v{UpdateCheckerService.CurrentVersionString}" + (_store.IsPortable ? " · Portable" : string.Empty),
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 2, 0, 0)
+            };
+            var brandRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { _brandTitle, _brandSub }
+            };
+            Grid.SetColumn(brandRow, 0);
+            headerGrid.Children.Add(brandRow);
 
             var rightHeaderControls = new StackPanel
             {
@@ -150,20 +180,37 @@ namespace SentinelScan.UI
             ToolTip.SetTip(_shieldPill, "Open Web & IP Shield");
             UiSafeClick.Attach(_shieldPill, (_, _) => { }, _ => NavigateTo("WebShield"));
 
-            _updateHeaderBtn = new ActionButton("Updates", SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 108, 36, 8);
-            ToolTip.SetTip(_updateHeaderBtn, "Check & Install Updates");
-            _updateHeaderBtn.Clicked += async (_, _) => await OpenInAppUpdateModalAsync();
+            _infoBtn = new CircleIconButton(SvgIcons.About, "Info — about SentinelScan, privacy, what's new");
+            _infoBtn.Clicked += (_, _) => NavigateTo("Info");
 
-            _settingsBtn = new ActionButton("Settings", SvgIcons.Gear, ActionButtonStyle.Surface, 110, 36, 8);
-            ToolTip.SetTip(_settingsBtn, "Open Settings");
+            _settingsBtn = new CircleIconButton(SvgIcons.Gear, "Settings", 36, rotateIconOnHover: true);
             _settingsBtn.Clicked += async (_, _) => await OpenInAppSettingsModalAsync();
 
             rightHeaderControls.Children.Add(_shieldPill);
-            rightHeaderControls.Children.Add(_updateHeaderBtn);
+            rightHeaderControls.Children.Add(_infoBtn);
             rightHeaderControls.Children.Add(_settingsBtn);
+            rightHeaderControls.Margin = new Thickness(0, 0, 12, 0);
             Grid.SetColumn(rightHeaderControls, 1);
 
             headerGrid.Children.Add(rightHeaderControls);
+
+            // Remade window controls: − minimize, □ maximize/restore,
+            // × typed two-line close. Flush top-right like Windows.
+            _minBtn = new WindowControlButton(WindowGlyphKind.Minimize);
+            _maxBtn = new WindowControlButton(WindowGlyphKind.Maximize);
+            _closeBtn = new WindowControlButton(WindowGlyphKind.Close);
+            _minBtn.Clicked += (_, _) => WindowState = WindowState.Minimized;
+            _maxBtn.Clicked += (_, _) => ToggleMaximize();
+            _closeBtn.Clicked += (_, _) => Close();
+            var windowControls = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Top,
+                IsVisible = !OperatingSystem.IsMacOS(),
+                Children = { _minBtn, _maxBtn, _closeBtn }
+            };
+            Grid.SetColumn(windowControls, 2);
+            headerGrid.Children.Add(windowControls);
 
             _headerBorder = new Border
             {
@@ -172,21 +219,8 @@ namespace SentinelScan.UI
             };
             Grid.SetRow(_headerBorder, 0);
 
-            // 2. Optional Horizontal Topbar Navigation (chosen inside Settings -> Theme & Layout)
-            _topbarWrap = new WrapPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(16, 6)
-            };
-            _topbarBorder = new Border
-            {
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                IsVisible = false,
-                Child = _topbarWrap
-            };
-            Grid.SetRow(_topbarBorder, 1);
-
-            // 3. Center Body Grid (Sidebar + Page Content)
+            // 2. Body: ONE primary navigation (left sidebar) + page content.
+            // The sidebar collapses to an icon rail on narrow windows only.
             var bodyGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("Auto,*")
@@ -248,31 +282,9 @@ namespace SentinelScan.UI
 
             bodyGrid.Children.Add(_sidebarBorder);
             bodyGrid.Children.Add(_contentHost);
-            Grid.SetRow(bodyGrid, 2);
+            Grid.SetRow(bodyGrid, 1);
 
-            // 4. Optional Bottom Floating Dock
-            _bottomDockWrap = new WrapPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            _bottomDockPill = new Border
-            {
-                CornerRadius = new CornerRadius(14),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 6),
-                Margin = new Thickness(18, 6, 18, 8),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Child = _bottomDockWrap
-            };
-            _bottomDockHost = new Border
-            {
-                IsVisible = false,
-                Child = _bottomDockPill
-            };
-            Grid.SetRow(_bottomDockHost, 3);
-
-            // 5. Status Bar
+            // 3. Status Bar
             var statusGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("*,Auto"),
@@ -300,12 +312,10 @@ namespace SentinelScan.UI
                 BorderThickness = new Thickness(0, 1, 0, 0),
                 Child = statusGrid
             };
-            Grid.SetRow(_statusBorder, 4);
+            Grid.SetRow(_statusBorder, 2);
 
             shellGrid.Children.Add(_headerBorder);
-            shellGrid.Children.Add(_topbarBorder);
             shellGrid.Children.Add(bodyGrid);
-            shellGrid.Children.Add(_bottomDockHost);
             shellGrid.Children.Add(_statusBorder);
 
             // In-App Real-Time Notification Toast Stack (Bottom-Right non-blocking overlay)
@@ -346,7 +356,7 @@ namespace SentinelScan.UI
             var definitionsView = new DefinitionsView(_definitions);
             _aboutView = new AboutView(_store, _updateChecker);
 
-            // Register all 12 views in _views (including About!)
+            // Register all 12 views (About page is now Info)
             _views["Dashboard"] = _dashboardView;
             _views["Scan"] = _scanView;
             _views["WebShield"] = _webShieldView;
@@ -358,7 +368,8 @@ namespace SentinelScan.UI
             _views["Firewall"] = firewallView;
             _views["History"] = historyView;
             _views["Definitions"] = definitionsView;
-            _views["About"] = _aboutView;
+            _views["Info"] = _aboutView;
+            _views["About"] = _aboutView; // legacy key alias
 
             // Cross-view events
             _dashboardView.StartScanModeRequested += (_, mode) =>
@@ -372,7 +383,6 @@ namespace SentinelScan.UI
                 _scanView.StartCustomScan(path);
             };
             _dashboardView.NavigateRequested += (_, key) => NavigateTo(key);
-            _dashboardView.CheckUpdatesRequested += async (_, _) => await OpenInAppUpdateModalAsync();
 
             _scanView.StatusMessageChanged += (_, msg) => SetStatusText(msg);
             _scanView.LiveStatsUpdated += (_, stats) =>
@@ -436,15 +446,72 @@ namespace SentinelScan.UI
             historyView.StatusMessageChanged += (_, msg) => SetStatusText(msg);
             definitionsView.StatusMessageChanged += (_, msg) => SetStatusText(msg);
             _aboutView.StatusMessageChanged += (_, msg) => SetStatusText(msg);
-            _aboutView.OpenUpdateOverlayRequested += async (_, _) => await OpenInAppUpdateModalAsync();
 
+            _headerBorder.PointerPressed += OnHeaderPointerPressed;
+            PropertyChanged += (_, e) =>
+            {
+                if (e.Property == WindowStateProperty)
+                {
+                    _maxBtn.SetKind(WindowState == WindowState.Maximized
+                        ? WindowGlyphKind.Restore
+                        : WindowGlyphKind.Maximize);
+                }
+            };
             ThemeManager.ThemeChanged += OnGlobalThemeChanged;
+            SizeChanged += (_, e) =>
+            {
+                bool compact = e.NewSize.Width < 1080;
+                if (compact != _sidebarCompact)
+                {
+                    _sidebarCompact = compact;
+                    ApplyNavigation();
+                }
+            };
             Opened += OnWindowOpened;
             Closed += OnWindowClosed;
 
-            ApplyLayoutMode(_store.Settings.Layout);
+            ApplyNavigation();
             ApplyShellTheme(ThemeManager.Current);
             NavigateTo("Dashboard");
+        }
+
+        private void ToggleMaximize()
+        {
+            WindowState = WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+        }
+
+        private void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                return;
+            }
+            // Don't drag when pressing interactive header controls.
+            Avalonia.Visual? v = e.Source as Avalonia.Visual;
+            while (v != null && v != _headerBorder)
+            {
+                if (v is CircleIconButton || v is WindowControlButton || v is CloseButton)
+                {
+                    return;
+                }
+                if (v == _shieldPill)
+                {
+                    return;
+                }
+                v = v.GetVisualParent();
+            }
+            if (e.ClickCount == 2)
+            {
+                ToggleMaximize();
+                e.Handled = true;
+                return;
+            }
+            if (WindowState != WindowState.Maximized)
+            {
+                BeginMoveDrag(e);
+            }
         }
 
         private void OnToastDispatched(object? sender, NotificationPayload payload)
@@ -497,7 +564,7 @@ namespace SentinelScan.UI
                 };
 
                 Border? toastCard = null;
-                var dismissBtn = new ActionButton(string.Empty, SvgIcons.XMark, ActionButtonStyle.Surface, 26, 26, 6)
+                var dismissBtn = new CloseButton(28)
                 {
                     VerticalAlignment = VerticalAlignment.Top,
                     Margin = new Thickness(8, 0, 0, 0)
@@ -559,6 +626,17 @@ namespace SentinelScan.UI
 
                 dismissBtn.Clicked += (_, _) => DismissToast();
 
+                // Repeated notices replace the same toast instead of stacking.
+                string toastKey = payload.Title + "\n" + payload.Message;
+                toastCard.Tag = toastKey;
+                for (int i = _toastStackHost.Children.Count - 1; i >= 0; i--)
+                {
+                    if (_toastStackHost.Children[i] is Border existing &&
+                        string.Equals(existing.Tag as string, toastKey, StringComparison.Ordinal))
+                    {
+                        _toastStackHost.Children.RemoveAt(i);
+                    }
+                }
                 while (_toastStackHost.Children.Count >= 3)
                 {
                     _toastStackHost.Children.RemoveAt(0);
@@ -600,17 +678,69 @@ namespace SentinelScan.UI
                 SetStatusText("Active protection online — Folder Shield & Web IP Monitor running.");
             }
 
+            ApplyProofHooks();
+
             if (_store.Settings.CheckUpdatesOnStartup)
             {
                 UpdateCheckResult res = await _updateChecker.CheckForUpdatesAsync();
-                await _aboutView.ApplyUpdateResultAsync(res);
+                _aboutView.ApplyUpdateResult(res);
                 if (res.State == UpdateState.UpdateAvailable)
                 {
-                    _updateHeaderBtn.LabelText = $"Update v{res.LatestVersion}";
-                    _updateHeaderBtn.ButtonStyle = ActionButtonStyle.PrimaryBlue;
-                    _updateHeaderBtn.RefreshColors();
-                    SetStatusText($"Update v{res.LatestVersion} ready — click 'Update v{res.LatestVersion}' in the header to install.");
+                    _settingsBtn.ShowBadge = true;
+                    SetStatusText($"Update v{res.LatestVersion} ready — open Settings (gear) -> Updates to install.");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Screenshot/video proof hooks, active only when the
+        /// SENTINELSCAN_PROOF_* env vars are set (never in normal use):
+        /// PAGE=Scan|Info|..., SETTINGS=Appearance|Updates|Storage|...,
+        /// SCAN=quick|deep with SCAN_TARGET=&lt;folder&gt;.
+        /// </summary>
+        private void ApplyProofHooks()
+        {
+            string? page = Environment.GetEnvironmentVariable("SENTINELSCAN_PROOF_PAGE");
+            if (!string.IsNullOrWhiteSpace(page))
+            {
+                NavigateTo(page.Trim());
+            }
+
+            string? scan = Environment.GetEnvironmentVariable("SENTINELSCAN_PROOF_SCAN");
+            string? scanTarget = Environment.GetEnvironmentVariable("SENTINELSCAN_PROOF_SCAN_TARGET");
+            if (!string.IsNullOrWhiteSpace(scan) && !string.IsNullOrWhiteSpace(scanTarget))
+            {
+                NavigateTo("Scan");
+                if (string.Equals(scan.Trim(), "deep", StringComparison.OrdinalIgnoreCase))
+                {
+                    _scanView.StartProofScan(ScanModeType.Deep, scanTarget.Trim());
+                }
+                else
+                {
+                    _scanView.StartProofScan(ScanModeType.Quick, scanTarget.Trim());
+                }
+            }
+
+            string? hover = Environment.GetEnvironmentVariable("SENTINELSCAN_PROOF_HOVER");
+            if (string.Equals(hover, "close", StringComparison.OrdinalIgnoreCase))
+            {
+                // Proof only: show window X mid line-animation, red hover.
+                Dispatcher.UIThread.Post(async () =>
+                {
+                    await Task.Delay(600);
+                    _closeBtn.SimulateHoverForProof();
+                });
+            }
+
+            string? settings = Environment.GetEnvironmentVariable("SENTINELSCAN_PROOF_SETTINGS");
+            if (!string.IsNullOrWhiteSpace(settings))
+            {
+                string section = settings.Trim();
+                Dispatcher.UIThread.Post(async () =>
+                {
+                    await Task.Delay(350);
+                    await OpenInAppSettingsModalAsync(section);
+                });
             }
         }
 
@@ -637,7 +767,7 @@ namespace SentinelScan.UI
                 ("Firewall", "Firewall", SvgIcons.Firewall),
                 ("History", "History", SvgIcons.History),
                 ("Definitions", "Definitions", SvgIcons.Definitions),
-                ("About", "About", SvgIcons.About)
+                ("Info", "Info", SvgIcons.About)
             };
 
             foreach (var s in specs)
@@ -669,29 +799,33 @@ namespace SentinelScan.UI
             if (!string.Equals(_activePageKey, pageKey, StringComparison.OrdinalIgnoreCase) || _animatedPageWrapper.Child == null)
             {
                 _activePageKey = pageKey;
-                _animatedPageWrapper.Opacity = 0.0;
+                // Slide-in only: never fade the page to invisible, so a
+                // busy UI thread (running scan) can never leave a blank page.
+                _animatedPageWrapper.Opacity = 1.0;
                 _animatedPageWrapper.RenderTransform = TransformOperations.Parse("translateY(6px)");
                 _animatedPageWrapper.Child = view;
 
                 Dispatcher.UIThread.Post(() =>
                 {
-                    _animatedPageWrapper.Opacity = 1.0;
                     _animatedPageWrapper.RenderTransform = TransformOperations.Parse("translateY(0px)");
-                });
+                }, DispatcherPriority.Render);
             }
 
             view.OnNavigatedTo();
         }
 
-        private async Task OpenInAppSettingsModalAsync()
+        private async Task OpenInAppSettingsModalAsync(string? initialSection = null)
         {
             await ModalDialog.ShowCustomOverlayAsync<bool>(
                 close =>
                 {
                     var panel = new SettingsModalPanel(_store, _realtimeMonitor, _webProtection, close, _notifications);
+                    if (!string.IsNullOrWhiteSpace(initialSection))
+                    {
+                        panel.SelectCategory(initialSection);
+                    }
                     panel.SettingsApplied += (_, _) =>
                     {
-                        ApplyLayoutMode(_store.Settings.Layout);
                         _webShieldView.UpdateToggleVisuals();
                         _dashboardView.RefreshProtectionCards();
                         RefreshShieldHeaderPill();
@@ -713,7 +847,11 @@ namespace SentinelScan.UI
 
             if (result != null)
             {
-                await _aboutView.ApplyUpdateResultAsync(result);
+                _aboutView.ApplyUpdateResult(result);
+                if (result.State != UpdateState.UpdateAvailable)
+                {
+                    _settingsBtn.ShowBadge = false;
+                }
             }
         }
 
@@ -749,63 +887,21 @@ namespace SentinelScan.UI
             _shieldPill.BorderBrush = new SolidColorBrush(Color.FromArgb(110, tone.R, tone.G, tone.B));
         }
 
-        private void ApplyLayoutMode(LayoutMode mode)
+        /// <summary>
+        /// The ONE primary navigation: left sidebar with icon + label and an
+        /// animated selected indicator. On narrow windows it collapses to a
+        /// compact icon rail (same nav, not a second one). Views are kept
+        /// alive, so state — including a running scan — survives switches.
+        /// </summary>
+        private void ApplyNavigation()
         {
             _sidebarStack.Children.Clear();
-            _topbarWrap.Children.Clear();
-            _bottomDockWrap.Children.Clear();
-
-            _topbarBorder.IsVisible = false;
-            _sidebarBorder.IsVisible = false;
-            _bottomDockHost.IsVisible = false;
-
-            switch (mode)
+            _sidebarBorder.Width = _sidebarCompact ? 70 : 208;
+            foreach (NavRailButton btn in _navButtons)
             {
-                case LayoutMode.Topbar:
-                    _topbarBorder.IsVisible = true;
-                    foreach (NavRailButton btn in _navButtons)
-                    {
-                        btn.IsCompact = false;
-                        btn.IsHorizontalBar = true;
-                        btn.Margin = new Thickness(0, 0, 5, 4);
-                        _topbarWrap.Children.Add(btn);
-                    }
-                    break;
-
-                case LayoutMode.BottomDock:
-                    _bottomDockHost.IsVisible = true;
-                    foreach (NavRailButton btn in _navButtons)
-                    {
-                        btn.IsCompact = false;
-                        btn.IsHorizontalBar = true;
-                        btn.Margin = new Thickness(3, 2);
-                        _bottomDockWrap.Children.Add(btn);
-                    }
-                    break;
-
-                case LayoutMode.Compact:
-                    _sidebarBorder.IsVisible = true;
-                    _sidebarBorder.Width = 70;
-                    foreach (NavRailButton btn in _navButtons)
-                    {
-                        btn.IsHorizontalBar = false;
-                        btn.IsCompact = true;
-                        btn.Margin = new Thickness(0);
-                        _sidebarStack.Children.Add(btn);
-                    }
-                    break;
-
-                default:
-                    _sidebarBorder.IsVisible = true;
-                    _sidebarBorder.Width = 208;
-                    foreach (NavRailButton btn in _navButtons)
-                    {
-                        btn.IsHorizontalBar = false;
-                        btn.IsCompact = false;
-                        btn.Margin = new Thickness(0);
-                        _sidebarStack.Children.Add(btn);
-                    }
-                    break;
+                btn.IsCompact = _sidebarCompact;
+                btn.Margin = new Thickness(0);
+                _sidebarStack.Children.Add(btn);
             }
         }
 
@@ -826,22 +922,23 @@ namespace SentinelScan.UI
         {
             if (Application.Current != null)
             {
-                Application.Current.RequestedThemeVariant = p.IsLight ? ThemeVariant.Light : ThemeVariant.Dark;
+                // Device theme follows the OS live; named themes pin the
+                // variant so Fluent popups/menus match (no white flash).
+                Application.Current.RequestedThemeVariant =
+                    string.Equals(ThemeManager.SelectedName, "Device", StringComparison.OrdinalIgnoreCase)
+                        ? ThemeVariant.Default
+                        : (p.IsLight ? ThemeVariant.Light : ThemeVariant.Dark);
             }
 
             Background = p.BgPrimaryBrush;
             _headerBorder.Background = p.BgHeaderBrush;
             _headerBorder.BorderBrush = p.BorderBrush;
 
-            // Keep sidebar, topbar, dock, content, and status bar styled cleanly across all 6 themes
             _sidebarBorder.Background = p.BgSidebarBrush;
             _sidebarBorder.BorderBrush = p.BorderBrush;
-            _topbarBorder.Background = p.BgSidebarBrush;
-            _topbarBorder.BorderBrush = p.BorderBrush;
-            _bottomDockHost.Background = p.BgPrimaryBrush;
-            _bottomDockPill.Background = p.SurfaceBrush;
-            _bottomDockPill.BorderBrush = p.BorderBrush;
             _contentHost.Background = p.BgPrimaryBrush;
+            _brandTitle.Foreground = p.TextPrimaryBrush;
+            _brandSub.Foreground = p.TextMutedBrush;
 
             _statusBorder.Background = p.BgStatusBrush;
             _statusBorder.BorderBrush = p.BorderBrush;
@@ -849,8 +946,11 @@ namespace SentinelScan.UI
             _statusRightText.Foreground = p.TextMutedBrush;
 
             RefreshShieldHeaderPill();
-            _updateHeaderBtn.RefreshColors();
+            _infoBtn.RefreshColors();
             _settingsBtn.RefreshColors();
+            _minBtn.RefreshColors();
+            _maxBtn.RefreshColors();
+            _closeBtn.RefreshColors();
 
             foreach (NavRailButton btn in _navButtons)
             {
