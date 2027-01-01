@@ -86,6 +86,7 @@ namespace SentinelScan.UI.Views
         private readonly Control _scannerPage;
         private readonly Control _storagePage;
         private readonly Control _updatesPage;
+        private readonly Control _aboutPage;
 
         public event EventHandler? SettingsApplied;
         public event EventHandler? CheckUpdatesRequested;
@@ -304,6 +305,7 @@ namespace SentinelScan.UI.Views
             _notificationsPage = BuildNotificationsPage();
             _storagePage = BuildStoragePage();
             _updatesPage = BuildUpdatesPage();
+            _aboutPage = BuildAboutPage();
 
             var mainGrid = new Grid
             {
@@ -337,7 +339,7 @@ namespace SentinelScan.UI.Views
             };
             _headerSub = new TextBlock
             {
-                Text = "Appearance, protection, scanning, notifications, storage & portable mode, and updates.",
+                Text = "Appearance, protection, scanning, notifications, storage, updates, and about SentinelScan.",
                 FontSize = 12
             };
             titleStack.Children.Add(_headerTitle);
@@ -373,7 +375,8 @@ namespace SentinelScan.UI.Views
                 ("Scanner", "Scanning", SvgIcons.Microscope),
                 ("Notifications", "Notifications", SvgIcons.Bell),
                 ("Storage", "Storage & Portable", SvgIcons.Folder),
-                ("Updates", "Updates", SvgIcons.UpdateArrows)
+                ("Updates", "Updates", SvgIcons.UpdateArrows),
+                ("About", "About", SvgIcons.About)
             };
 
             foreach (var t in tabs)
@@ -665,6 +668,30 @@ namespace SentinelScan.UI.Views
             return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
         }
 
+        private Control BuildAboutPage()
+        {
+            var stack = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 8, 0) };
+            stack.Children.Add(MakeHeading("About SentinelScan"));
+            string osLabel = OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : "Desktop";
+            string modeLabel = _store.IsPortable ? "Portable" : "Installed";
+            stack.Children.Add(MakeCaption($"Version {UpdateCheckerService.CurrentVersionString}  ·  {osLabel}  ·  {modeLabel}  ·  Free & open source (MIT)"));
+            stack.Children.Add(MakeInfoCard("Private by design",
+                "Zero telemetry. No data collection, no account, no tracking, no ads. Your files are inspected on this device only — nothing is uploaded. The only network calls are the ones you can see: update checks (Settings -> Updates) and Web Shield monitoring you control.", out _));
+            stack.Children.Add(MakeInfoCard("Protection layers",
+                "Heuristic file scanner (real threats only — strong/combined indicators, clean files stay clean), real-time folder shield, encrypted quarantine, live Web & IP shield, advanced ransomware/exploit/script/email/webcam shields, plus processes, startup, firewall, shredder, history and definitions tools.", out _));
+            stack.Children.Add(MakeInfoCard($"What's new in v{UpdateCheckerService.CurrentVersionString}",
+                "Dashboard protection hero and whole-app restyle, much faster Quick/Deep scans, exactly one update toggle, portable mode, simple whole-app themes, typed two-line X with remade window controls, new settings gear and CPU Processes icon — and this About section in Settings, not a tab.", out _));
+            stack.Children.Add(MakeInfoCard("Where your data lives",
+                $"{(_store.IsPortable ? "Portable mode is on" : "Installed mode")}. Settings, history, quarantine, scan cache and logs live in:\n{_store.BaseDirectory}", out _));
+            stack.Children.Add(MakeInfoCard("Honest limits",
+                "Heuristic detection flags strong threat patterns; no scanner catches everything. SentinelScan works alongside Windows Defender / macOS XProtect, not instead of them. Builds are unsigned/unnotarized, so your OS may warn on first launch.", out _));
+            var releasesBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 196, 38);
+            releasesBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(UpdateCheckerService.ReleasesPageUrl);
+            _buttons.Add(releasesBtn);
+            stack.Children.Add(releasesBtn);
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
+        }
+
         private Control BuildScannerPage()
         {
             var stack = new StackPanel { Spacing = 11, Margin = new Thickness(0, 0, 8, 0) };
@@ -773,6 +800,7 @@ namespace SentinelScan.UI.Views
                 "Notifications" => _notificationsPage,
                 "Storage" => _storagePage,
                 "Updates" => _updatesPage,
+                "About" => _aboutPage,
                 _ => _appearancePage
             };
         }
