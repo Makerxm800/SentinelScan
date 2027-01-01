@@ -21,6 +21,7 @@ namespace SentinelScan.Models
         public string BinaryFormat { get; set; } = "Standard File";
         public string RuleId { get; set; } = string.Empty;
         public string RuleName { get; set; } = string.Empty;
+        public string ThreatCategory { get; set; } = "Malware";
         public string Reason { get; set; } = string.Empty;
         public string ActionTaken { get; set; } = "Flagged for review · File untouched until you choose an action";
         public ThreatSeverity Severity { get; set; } = ThreatSeverity.Medium;
@@ -50,6 +51,7 @@ namespace SentinelScan.Models
         public int RiskScore { get; set; }
         public string RuleId { get; set; } = string.Empty;
         public string RuleName { get; set; } = "Clean";
+        public string ThreatCategory { get; set; } = string.Empty;
         public string Reason { get; set; } = "No heuristic anomalies, disguised executable headers, or blocklisted SHA-256 signatures detected.";
         public string ActionTaken { get; set; } = "Read-only inspection · Original file left untouched";
         public double Entropy { get; set; }
