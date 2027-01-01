@@ -143,16 +143,16 @@ namespace SentinelScan.Services
                     Name = "Unsigned/Loose Temp Directory Executable",
                     Category = "Location Heuristics",
                     Severity = ThreatSeverity.Medium,
-                    Description = "Flags standalone executable or script payloads sitting directly in root Temp folders.",
+                    Description = "Combined with packing analysis: packed-looking native binaries staged in root Temp. A normal Temp executable alone is not flagged.",
                     Enabled = true
                 },
                 new DetectionRule
                 {
                     Id = "HEUR.HighEntropyPacked",
-                    Name = "High-Entropy Packed PE Executable",
+                    Name = "Packed Binary in Temp (combined)",
                     Category = "Entropy Analysis",
-                    Severity = ThreatSeverity.Low,
-                    Description = "Flags PE binaries whose Shannon byte entropy exceeds threshold, indicating heavy packing or encryption.",
+                    Severity = ThreatSeverity.Medium,
+                    Description = "Entropy alone never flags a file. Only a packed-looking native binary also staged in root Temp is flagged for review.",
                     Enabled = true
                 },
                 new DetectionRule

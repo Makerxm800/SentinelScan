@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -16,7 +17,7 @@ namespace SentinelScan.Services
 {
     public sealed class UpdateCheckerService
     {
-        public const string CurrentVersionString = "6.5.0";
+        public const string CurrentVersionString = "6.6.0";
         public const string RepositoryOwner = "Makerxm800";
         public const string RepositoryName = "SentinelScan";
         public const string ReleasesListApiUrl = "https://api.github.com/repos/Makerxm800/SentinelScan/releases?per_page=8";
@@ -51,7 +52,14 @@ namespace SentinelScan.Services
             return client;
         }
 
-        public static string GetPreferredPlatformAssetName()
+        /// <summary>
+        /// The release asset for this platform. Portable installs stay
+        /// portable: on Windows they download the portable zip (exe +
+        /// SentinelScan-data folder) and only the exe is swapped, so the
+        /// data folder beside it is preserved. On macOS the .app zip is
+        /// the same either way; data beside the bundle is untouched.
+        /// </summary>
+        public static string GetPreferredPlatformAssetName(bool portable = false)
         {
             bool isMac = OperatingSystem.IsMacOS();
             bool isArm = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
@@ -59,6 +67,11 @@ namespace SentinelScan.Services
             if (isMac)
             {
                 return isArm ? "SentinelScan-macos-arm64.zip" : "SentinelScan-macos-x64.zip";
+            }
+
+            if (portable)
+            {
+                return isArm ? "SentinelScan-win-arm64-portable.zip" : "SentinelScan-win-x64-portable.zip";
             }
 
             return isArm ? "SentinelScan-win-arm64.exe" : "SentinelScan-win-x64.exe";
@@ -168,7 +181,7 @@ namespace SentinelScan.Services
                 return null;
             }
 
-            string preferredAssetName = GetPreferredPlatformAssetName();
+            string preferredAssetName = GetPreferredPlatformAssetName(_store.IsPortable);
             JsonElement? bestReleaseWithAsset = null;
             Version? bestVerWithAsset = null;
 
@@ -369,7 +382,7 @@ namespace SentinelScan.Services
                     publishedUtc = dt.ToUniversalTime();
                 }
 
-                string preferred = GetPreferredPlatformAssetName();
+                string preferred = GetPreferredPlatformAssetName(_store.IsPortable);
                 UpdateCheckResult result = BuildComparisonResult(
                     tag,
                     $"SentinelScan v{CleanVersionTag(tag)}",
@@ -406,11 +419,11 @@ namespace SentinelScan.Services
                 return (false, "Blocked untrusted update source URL.");
             }
 
-            string updatesDir = Path.Combine(_store.BaseDirectory, "Updates");
+            string updatesDir = _store.UpdatesDirectory;
             Directory.CreateDirectory(updatesDir);
 
             string safeFileName = string.IsNullOrWhiteSpace(update.AssetFileName)
-                ? GetPreferredPlatformAssetName()
+                ? GetPreferredPlatformAssetName(_store.IsPortable)
                 : Path.GetFileName(update.AssetFileName);
 
             string stagedPath = Path.Combine(updatesDir, $"SentinelScan-v{update.LatestVersion}-{safeFileName}");
@@ -477,9 +490,16 @@ namespace SentinelScan.Services
                     }
                 }
 
-                if (OperatingSystem.IsWindows() && (magic[0] != 0x4D || magic[1] != 0x5A))
+                bool windowsPortableZip = OperatingSystem.IsWindows() &&
+                    stagedPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+                if (OperatingSystem.IsWindows() && !windowsPortableZip && (magic[0] != 0x4D || magic[1] != 0x5A))
                 {
                     return (false, "Downloaded file is not a valid Windows executable.");
+                }
+
+                if (windowsPortableZip && (magic[0] != 0x50 || magic[1] != 0x4B))
+                {
+                    return (false, "Downloaded file is not a valid portable update archive.");
                 }
 
                 if (OperatingSystem.IsMacOS() && (magic[0] != 0x50 || magic[1] != 0x4B))
@@ -508,6 +528,45 @@ namespace SentinelScan.Services
 
                 if (OperatingSystem.IsWindows())
                 {
+                    if (windowsPortableZip)
+                    {
+                        // Portable stays portable: pull only the exe out of
+                        // the zip; SentinelScan-data beside the app (all
+                        // settings/history/quarantine) is never touched.
+                        string extractedExe = Path.Combine(updatesDir, "SentinelScan-portable-update.exe");
+                        using (ZipArchive archive = ZipFile.OpenRead(stagedPath))
+                        {
+                            ZipArchiveEntry? exeEntry = null;
+                            foreach (ZipArchiveEntry entry in archive.Entries)
+                            {
+                                if (string.Equals(Path.GetFileName(entry.FullName), "SentinelScan.exe", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    exeEntry = entry;
+                                    break;
+                                }
+                            }
+
+                            if (exeEntry == null)
+                            {
+                                return (false, "Portable update archive did not contain SentinelScan.exe — update aborted.");
+                            }
+
+                            exeEntry.ExtractToFile(extractedExe, overwrite: true);
+                        }
+
+                        byte[] exeMagic = new byte[2];
+                        using (var fsExe = new FileStream(extractedExe, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            if (fsExe.Read(exeMagic, 0, 2) < 2 || exeMagic[0] != 0x4D || exeMagic[1] != 0x5A)
+                            {
+                                return (false, "Extracted portable executable is not valid — update aborted.");
+                            }
+                        }
+
+                        try { File.Delete(stagedPath); } catch { }
+                        return ApplyWindowsUpdateAndRestart(extractedExe, updatesDir);
+                    }
+
                     return ApplyWindowsUpdateAndRestart(stagedPath, updatesDir);
                 }
 
