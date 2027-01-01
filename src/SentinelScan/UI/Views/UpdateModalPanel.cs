@@ -83,7 +83,7 @@ namespace SentinelScan.UI.Views
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            var topX = new ActionButton(string.Empty, SvgIcons.XMark, ActionButtonStyle.Surface, 32, 32, 8);
+            var topX = new CloseButton(32);
             topX.Clicked += (_, _) => CancelAndClose();
 
             var topGrid = new Grid

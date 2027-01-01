@@ -24,6 +24,13 @@ namespace SentinelScan.UI.Views
 
         private readonly TextBlock _titleBlock;
         private readonly TextBlock _subtitleBlock;
+        private readonly Border _heroCard;
+        private readonly Border _heroIconBox;
+        private readonly PathIcon _heroIcon;
+        private readonly TextBlock _heroTitle;
+        private readonly TextBlock _heroSub;
+        private readonly Border _heroBadge;
+        private readonly TextBlock _heroBadgeText;
 
         private readonly StatCardWidget _filesScannedCard;
         private readonly StatCardWidget _findingsCard;
@@ -51,12 +58,10 @@ namespace SentinelScan.UI.Views
         private readonly ActionButton _realtimeBtn;
         private readonly ActionButton _quarantineBtn;
         private readonly ActionButton _toolsBtn;
-        private readonly ActionButton _updatesBtn;
 
         public event EventHandler<ScanModeType>? StartScanModeRequested;
         public event EventHandler<string>? StartPathScanRequested;
         public event EventHandler<string>? NavigateRequested;
-        public event EventHandler? CheckUpdatesRequested;
 
         public DashboardView(
             AppDataStore store,
@@ -71,8 +76,8 @@ namespace SentinelScan.UI.Views
 
             var rootStack = new StackPanel
             {
-                Margin = new Thickness(30, 24, 30, 28),
-                Spacing = 22
+                Margin = new Thickness(28, 20, 28, 24),
+                Spacing = 18
             };
 
             // Header section
@@ -90,6 +95,47 @@ namespace SentinelScan.UI.Views
             };
             headerStack.Children.Add(_titleBlock);
             headerStack.Children.Add(_subtitleBlock);
+
+            // Protection-status hero: status first, scan actions inside it.
+            _heroIcon = SvgIcons.Create(SvgIcons.ShieldCheck, 26, Brushes.White);
+            _heroIconBox = new Border
+            {
+                Width = 52, Height = 52,
+                CornerRadius = new CornerRadius(15),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = _heroIcon
+            };
+            _heroTitle = new TextBlock { FontSize = 19, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap };
+            _heroSub = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+            _heroBadgeText = new TextBlock { FontSize = 11, FontWeight = FontWeight.Bold };
+            _heroBadge = new Border
+            {
+                CornerRadius = new CornerRadius(999),
+                Padding = new Thickness(10, 4),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = _heroBadgeText
+            };
+            var heroTop = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+            Grid.SetColumn(_heroIconBox, 0);
+            var heroText = new StackPanel
+            {
+                Spacing = 3,
+                Margin = new Thickness(14, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { _heroTitle, _heroSub }
+            };
+            Grid.SetColumn(heroText, 1);
+            Grid.SetColumn(_heroBadge, 2);
+            heroTop.Children.Add(_heroIconBox);
+            heroTop.Children.Add(heroText);
+            heroTop.Children.Add(_heroBadge);
+            _heroCard = new Border
+            {
+                CornerRadius = new CornerRadius(16),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(18, 16),
+                Child = new StackPanel { Spacing = 14, Children = { heroTop } }
+            };
 
             // 4 Responsive Stat cards row
             var statsWrap = new UniformGrid
@@ -201,7 +247,7 @@ namespace SentinelScan.UI.Views
             var scanModesStack = new StackPanel { Spacing = 12 };
             _scanModesHeader = new TextBlock
             {
-                Text = "Scan modes",
+                Text = "Scan now",
                 FontSize = 15,
                 FontWeight = FontWeight.SemiBold
             };
@@ -230,6 +276,7 @@ namespace SentinelScan.UI.Views
             modesRow.Children.Add(_customScanBtn);
             scanModesStack.Children.Add(_scanModesHeader);
             scanModesStack.Children.Add(modesRow);
+            ((StackPanel)_heroCard.Child!).Children.Add(scanModesStack);
 
             // Your devices section
             var devicesStack = new StackPanel { Spacing = 12 };
@@ -277,24 +324,17 @@ namespace SentinelScan.UI.Views
             };
             _toolsBtn.Clicked += (_, _) => NavigateRequested?.Invoke(this, "Shredder");
 
-            _updatesBtn = new ActionButton("Check Updates", SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 168, 40, 8)
-            {
-                Margin = new Thickness(0, 0, 12, 8)
-            };
-            _updatesBtn.Clicked += (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty);
-
             shortcutsRow.Children.Add(_webShieldBtn);
             shortcutsRow.Children.Add(_realtimeBtn);
             shortcutsRow.Children.Add(_quarantineBtn);
             shortcutsRow.Children.Add(_toolsBtn);
-            shortcutsRow.Children.Add(_updatesBtn);
             shortcutsStack.Children.Add(_shortcutsHeader);
             shortcutsStack.Children.Add(shortcutsRow);
 
             rootStack.Children.Add(headerStack);
+            rootStack.Children.Add(_heroCard);
             rootStack.Children.Add(statsWrap);
             rootStack.Children.Add(overviewStack);
-            rootStack.Children.Add(scanModesStack);
             rootStack.Children.Add(devicesStack);
             rootStack.Children.Add(shortcutsStack);
 
@@ -321,6 +361,17 @@ namespace SentinelScan.UI.Views
                 _webCard.SetState(s.EnableWebProtection);
                 _ransomCard.SetState(s.ProtectionRansomware);
                 _exploitCard.SetState(s.ProtectionExploit && s.ProtectionAdvancedScriptAndFileless);
+                int on = 0;
+                if (s.AutoStartRealtimeShield && s.ProtectionMalwareAndPup) on++;
+                if (s.EnableWebProtection) on++;
+                if (s.ProtectionRansomware) on++;
+                if (s.ProtectionExploit && s.ProtectionAdvancedScriptAndFileless) on++;
+                _heroTitle.Text = on == 4 ? "You are protected" : on == 0 ? "Shields are paused" : "Partially protected";
+                _heroSub.Text = on == 4
+                    ? "All 4 protection layers are on. Run a Quick Scan any time."
+                    : $"{on} of 4 protection layers are on — turn the rest on below for full cover.";
+                _heroBadgeText.Text = $"{on}/4 LAYERS ON";
+                ApplyTheme(ThemeManager.Current);
             });
         }
 
@@ -356,24 +407,32 @@ namespace SentinelScan.UI.Views
             try
             {
                 DriveInfo[] drives = DriveInfo.GetDrives();
+                var byRoot = new Dictionary<string, DriveInfo>(StringComparer.OrdinalIgnoreCase);
+                var candidates = new List<DeviceCandidate>();
                 foreach (DriveInfo d in drives)
                 {
-                    if (!d.IsReady || d.TotalSize <= 0)
+                    string root;
+                    try { root = d.RootDirectory.FullName; }
+                    catch { continue; }
+                    byRoot[root] = d;
+                    bool ready; long total;
+                    try { ready = d.IsReady; total = ready ? d.TotalSize : 0; }
+                    catch { ready = false; total = 0; }
+                    candidates.Add(new DeviceCandidate(root, ready, total, d.DriveType.ToString()));
+                }
+
+                // Real drives only: deduped, no pseudo/system mounts
+                // (/tmp twice, /sys, /dev, /dev/shm...). See DeviceFilter.
+                IReadOnlyList<DeviceCandidate> real = DeviceFilter.Filter(
+                    candidates, OperatingSystem.IsWindows(), OperatingSystem.IsMacOS());
+
+                foreach (DeviceCandidate c in real)
+                {
+                    if (!byRoot.TryGetValue(c.Root, out DriveInfo? d))
                     {
                         continue;
                     }
-
-                    string root = d.RootDirectory.FullName;
-
-                    // On macOS, filter out internal APFS system mount points (/System/Volumes/*, /dev, /private)
-                    if (OperatingSystem.IsMacOS())
-                    {
-                        if (root != "/" && !root.StartsWith("/Volumes/", StringComparison.Ordinal))
-                        {
-                            continue;
-                        }
-                    }
-
+                    string root = c.Root;
                     string displayName;
                     if (OperatingSystem.IsMacOS())
                     {
@@ -381,9 +440,15 @@ namespace SentinelScan.UI.Views
                             ? (string.IsNullOrWhiteSpace(d.VolumeLabel) || d.VolumeLabel == "/" ? "Macintosh HD" : d.VolumeLabel)
                             : Path.GetFileName(root.TrimEnd('/'));
                     }
+                    else if (OperatingSystem.IsWindows())
+                    {
+                        displayName = string.IsNullOrWhiteSpace(d.VolumeLabel)
+                            ? root.TrimEnd('\\')
+                            : $"{d.VolumeLabel} ({root.TrimEnd('\\')})";
+                    }
                     else
                     {
-                        displayName = root.TrimEnd('\\');
+                        displayName = root == "/" ? "System disk" : Path.GetFileName(root.TrimEnd('/'));
                     }
 
                     string typeLabel = d.DriveType switch
@@ -399,8 +464,28 @@ namespace SentinelScan.UI.Views
 
                     var card = new DriveCardWidget(root, displayName, typeLabel, used, total);
                     card.ScanRequested += (_, targetRoot) => StartPathScanRequested?.Invoke(this, targetRoot);
+                    card.ApplyTheme(ThemeManager.Current);
                     _driveCards.Add(card);
                     _devicesWrap.Children.Add(card);
+                }
+
+                if (_driveCards.Count == 0)
+                {
+                    ThemePalette p = ThemeManager.Current;
+                    _devicesWrap.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(10),
+                        BorderThickness = new Thickness(1),
+                        BorderBrush = p.BorderBrush,
+                        Background = p.SurfaceBrush,
+                        Padding = new Thickness(16, 12),
+                        Child = new TextBlock
+                        {
+                            Text = "No drives found yet — connect a drive and reopen Dashboard.",
+                            FontSize = 12.5,
+                            Foreground = p.TextMutedBrush
+                        }
+                    });
                 }
             }
             catch
@@ -435,6 +520,14 @@ namespace SentinelScan.UI.Views
         {
             _titleBlock.Foreground = p.TextPrimaryBrush;
             _subtitleBlock.Foreground = p.TextMutedBrush;
+            _heroCard.Background = p.SurfaceBrush;
+            _heroCard.BorderBrush = new SolidColorBrush(Color.FromArgb(90, p.Accent.R, p.Accent.G, p.Accent.B));
+            _heroIconBox.Background = new SolidColorBrush(Color.FromArgb(42, p.Accent.R, p.Accent.G, p.Accent.B));
+            _heroIcon.Foreground = p.AccentBrush;
+            _heroTitle.Foreground = p.TextPrimaryBrush;
+            _heroSub.Foreground = p.TextMutedBrush;
+            _heroBadge.Background = new SolidColorBrush(Color.FromArgb(36, p.Accent.R, p.Accent.G, p.Accent.B));
+            _heroBadgeText.Foreground = p.AccentBrush;
             _overviewHeader.Foreground = p.TextPrimaryBrush;
             _scanModesHeader.Foreground = p.TextPrimaryBrush;
             _devicesHeader.Foreground = p.TextPrimaryBrush;
@@ -463,7 +556,6 @@ namespace SentinelScan.UI.Views
             _realtimeBtn.RefreshColors();
             _quarantineBtn.RefreshColors();
             _toolsBtn.RefreshColors();
-            _updatesBtn.RefreshColors();
         }
 
         private sealed class SecurityOverviewCard : Border
@@ -480,7 +572,7 @@ namespace SentinelScan.UI.Views
             public SecurityOverviewCard(string title, string subtitle, string iconSvg, bool initialOn)
             {
                 MinWidth = 195;
-                CornerRadius = new CornerRadius(10);
+                CornerRadius = new CornerRadius(14);
                 BorderThickness = new Thickness(1);
                 Padding = new Thickness(14, 12);
                 RenderTransform = UiAnim.CardRest;
