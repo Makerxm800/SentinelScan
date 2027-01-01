@@ -213,7 +213,7 @@ namespace SentinelScan.UI.Controls
                 TextWrapping = TextWrapping.Wrap
             };
 
-            var closeBtn = new ActionButton(string.Empty, SvgIcons.XMark, ActionButtonStyle.Surface, 32, 32, 8);
+            var closeBtn = new CloseButton(32);
             closeBtn.Clicked += (_, _) => close(false);
 
             var topRow = new Grid

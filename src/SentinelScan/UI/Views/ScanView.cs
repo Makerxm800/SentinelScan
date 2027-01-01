@@ -169,7 +169,7 @@ namespace SentinelScan.UI.Views
             _fileBtn = new ActionButton("Scan File...", SvgIcons.Scan, ActionButtonStyle.Surface, 134, 38) { Margin = new Thickness(0, 0, 9, 6) };
             _fileBtn.Clicked += async (_, _) => await PromptFileScanAsync();
 
-            _stopBtn = new ActionButton("Stop Scan", SvgIcons.XMark, ActionButtonStyle.Danger, 124, 38) { Margin = new Thickness(0, 0, 9, 6), IsActionEnabled = false };
+            _stopBtn = new ActionButton("Stop Scan", SvgIcons.XMark, ActionButtonStyle.Danger, 124, 38) { Margin = new Thickness(0, 0, 9, 6), IsActionEnabled = false, IsVisible = false };
             _stopBtn.Clicked += (_, _) => _cts?.Cancel();
 
             toolbarLeft.Children.Add(_quickBtn);
@@ -181,7 +181,7 @@ namespace SentinelScan.UI.Views
 
             _searchBox = new TextBox
             {
-                Watermark = "Filter by file name, path, extension, or rule...",
+                Watermark = "Filter by name, path, or rule...",
                 Width = 285,
                 Height = 38,
                 CornerRadius = new CornerRadius(8),
@@ -208,7 +208,7 @@ namespace SentinelScan.UI.Views
             };
             _scanCountsText = new TextBlock
             {
-                Text = "0 clean · 0 risks · 0 isolated/trusted",
+                Text = "0 clean · 0 threats · 0 isolated/trusted",
                 FontSize = 12,
                 FontWeight = FontWeight.Medium,
                 VerticalAlignment = VerticalAlignment.Center
@@ -258,7 +258,7 @@ namespace SentinelScan.UI.Views
 
             var tabsRow = new WrapPanel { Orientation = Orientation.Horizontal };
             _tabAllFiles = new TabPillButton("All", "All Scanned Files", SvgIcons.Folder) { Margin = new Thickness(0, 0, 8, 4), IsSelected = true };
-            _tabRisks = new TabPillButton("Risks", "Detected Risks", SvgIcons.ShieldAlert, Color.FromRgb(255, 72, 104)) { Margin = new Thickness(0, 0, 8, 4) };
+            _tabRisks = new TabPillButton("Risks", "Threats Found", SvgIcons.ShieldAlert, Color.FromRgb(255, 72, 104)) { Margin = new Thickness(0, 0, 8, 4) };
             _tabActions = new TabPillButton("Actions", "Quarantined & Trusted", SvgIcons.ShieldCheck, Color.FromRgb(61, 220, 151)) { Margin = new Thickness(0, 0, 8, 4) };
 
             _tabAllFiles.Selected += (_, k) => SwitchFilterTab(k);
@@ -615,6 +615,13 @@ namespace SentinelScan.UI.Views
             ExecuteScan(mode, targets);
         }
 
+        /// <summary>Proof/screenshot hook: Quick/Deep scan of one folder.</summary>
+        public void StartProofScan(ScanModeType mode, string targetPath)
+        {
+            if (_isScanning || string.IsNullOrWhiteSpace(targetPath)) return;
+            ExecuteScan(mode, new[] { targetPath });
+        }
+
         public void StartCustomScan(string targetPath)
         {
             if (_isScanning || string.IsNullOrWhiteSpace(targetPath)) return;
@@ -695,7 +702,7 @@ namespace SentinelScan.UI.Views
                 _actionCounter = p.TrustedOrQuarantinedCount;
 
                 _scanStateText.Text = $"Scanning ({mode}) — {p.FilesScanned:N0} files inspected in {p.ElapsedSeconds:F1}s";
-                _scanCountsText.Text = $"{p.CleanCount:N0} clean · {p.FindingsCount:N0} risks · {p.TrustedOrQuarantinedCount:N0} isolated/trusted";
+                _scanCountsText.Text = $"{p.CleanCount:N0} clean · {p.FindingsCount:N0} threats · {p.TrustedOrQuarantinedCount:N0} isolated/trusted";
                 _currentFileText.Text = p.CurrentFile;
 
                 if (p.RecentBatch != null && p.RecentBatch.Count > 0)
@@ -711,9 +718,14 @@ namespace SentinelScan.UI.Views
                             _allRecords.Add(rec);
                         }
 
-                        if (MatchesActiveFilter(rec) && _renderedRows.Count < MaxRenderedRows)
+                        // During the scan keep row creation light so the UI
+                        // stays responsive on fast parallel scans; the full
+                        // list is rebuilt when the scan completes.
+                        bool risk = rec.Outcome == InspectedFileOutcome.RiskDetected;
+                        if (MatchesActiveFilter(rec) && _renderedRows.Count < MaxRenderedRows &&
+                            (risk || _renderedRows.Count < 80))
                         {
-                            AppendRowControl(rec, insertAtTop: rec.Outcome == InspectedFileOutcome.RiskDetected);
+                            AppendRowControl(rec, insertAtTop: risk);
                         }
                     }
                     UpdateEmptyState();
@@ -721,7 +733,7 @@ namespace SentinelScan.UI.Views
 
                 RefreshTabCounts();
                 LiveStatsUpdated?.Invoke(this, (p.FilesScanned, p.FindingsCount, p.CriticalCount));
-                StatusMessageChanged?.Invoke(this, $"Scanning: {p.FilesScanned:N0} files ({p.FindingsCount} risks)");
+                StatusMessageChanged?.Invoke(this, $"Scanning: {p.FilesScanned:N0} files ({p.FindingsCount} threats)");
             });
 
             try
@@ -762,21 +774,21 @@ namespace SentinelScan.UI.Views
                 string stateTitle = summary.WasCancelled ? "Scan stopped" : "Scan complete";
                 double rate = summary.Duration.TotalSeconds > 0.05 ? summary.FilesScanned / summary.Duration.TotalSeconds : summary.FilesScanned;
                 _scanStateText.Text = $"{stateTitle} — {summary.FilesScanned:N0} files inspected in {summary.Duration.TotalSeconds:F1}s ({rate:F0} files/sec)";
-                _scanCountsText.Text = $"{summary.CleanFilesCount:N0} clean · {summary.Findings.Count:N0} risks ({summary.CriticalCount} critical) · {summary.TrustedFilesCount:N0} isolated/trusted";
+                _scanCountsText.Text = $"{summary.CleanFilesCount:N0} clean · {summary.Findings.Count:N0} threats ({summary.CriticalCount} critical) · {summary.TrustedFilesCount:N0} isolated/trusted";
                 _currentFileText.Text = summary.Findings.Count == 0
                     ? "Verified clean — 0 threats detected. Click any file below to inspect its path, binary format, entropy, and SHA-256."
-                    : $"Action recommended — {summary.Findings.Count} suspicious file(s) flagged. Select a risk to review details or quarantine.";
+                    : $"Action recommended — {summary.Findings.Count} threat(s) found. Review each one, then quarantine or trust it.";
 
                 LiveStatsUpdated?.Invoke(this, (summary.FilesScanned, summary.Findings.Count, summary.CriticalCount));
-                StatusMessageChanged?.Invoke(this, $"{stateTitle}: {summary.FilesScanned:N0} files scanned, {summary.Findings.Count} risk(s).");
+                StatusMessageChanged?.Invoke(this, $"{stateTitle}: {summary.FilesScanned:N0} files scanned, {summary.Findings.Count} threat(s).");
 
                 if (!summary.WasCancelled)
                 {
                     if (summary.Findings.Count > 0)
                     {
                         _notifications?.Notify(
-                            $"Scan Completed — {summary.Findings.Count} Risk(s) Found",
-                            $"Inspected {summary.FilesScanned:N0} files in {summary.Duration.TotalSeconds:F1}s. Review Detected Risks to quarantine or trust.",
+                            $"Scan Completed — {summary.Findings.Count} Threat(s) Found",
+                            $"Inspected {summary.FilesScanned:N0} files in {summary.Duration.TotalSeconds:F1}s. Review Threats Found, then quarantine or trust each one.",
                             NotificationCategory.ScanEvent,
                             summary.CriticalCount > 0 ? NotificationTone.Danger : NotificationTone.Warning);
                     }
@@ -818,6 +830,7 @@ namespace SentinelScan.UI.Views
             _folderBtn.IsActionEnabled = !scanning;
             _fileBtn.IsActionEnabled = !scanning;
             _stopBtn.IsActionEnabled = scanning;
+            _stopBtn.IsVisible = scanning; // gone when no scan is running
         }
 
         private void RefreshTabCounts()
@@ -895,7 +908,7 @@ namespace SentinelScan.UI.Views
             }
             else if (_activeFilterTab == "Risks")
             {
-                _emptyTitle.Text = "Zero risks detected — system looks clean!";
+                _emptyTitle.Text = "No threats found — clean files stay clean.";
                 _emptySub.Text = $"All {_totalInspectedCounter:N0} inspected files passed offline heuristic & signature checks. Switch to 'All Scanned Files' to browse every verified file.";
             }
             else if (_activeFilterTab == "Actions")
@@ -967,7 +980,7 @@ namespace SentinelScan.UI.Views
                 _inspFormatVal.Text = "—";
                 _inspSizeDateVal.Text = "—";
                 _inspFullPathText.Text = "No file selected.";
-                _inspReasonBody.Text = "Click any row in All Scanned Files, Detected Risks, or Quarantined & Trusted to inspect its binary header format, SHA-256, and risk score.";
+                _inspReasonBody.Text = "Click any row in All Scanned Files, Threats Found, or Quarantined & Trusted to inspect its binary header format, SHA-256, and risk score.";
                 _inspShaText.Text = "—";
 
                 _quarantineBtn.IsActionEnabled = false;
@@ -986,7 +999,7 @@ namespace SentinelScan.UI.Views
             _inspRiskIcon.Data = StreamGeometry.Parse(iconSvg);
             _inspRiskIcon.Foreground = new SolidColorBrush(tone);
             _inspRiskTitle.Text = headline;
-            _inspRuleSub.Text = string.IsNullOrEmpty(rec.RuleId) ? rec.RuleName : $"{rec.RuleName} ({rec.RuleId})";
+            _inspRuleSub.Text = string.IsNullOrEmpty(rec.RuleId) ? rec.RuleName : $"{rec.ThreatCategory} · {rec.RuleName} ({rec.RuleId})";
 
             _inspActionBox.Background = p.SurfaceAltBrush;
             _inspActionBox.BorderBrush = p.BorderBrush;
@@ -1169,7 +1182,7 @@ namespace SentinelScan.UI.Views
                         sb.AppendLine($"[{r.Outcome}] {r.FileName} ({r.BinaryFormat}, {InspectedFileRecord.FormatBytes(r.FileSizeBytes)})");
                         sb.AppendLine($"  Path:    {r.FilePath}");
                         sb.AppendLine($"  Action:  {r.ActionTaken}");
-                        sb.AppendLine($"  Rule:    {r.RuleName} | Entropy: {r.Entropy:F2}");
+                        sb.AppendLine($"  Category: {r.ThreatCategory} | Rule: {r.RuleName} | Entropy: {r.Entropy:F2}");
                         if (!string.IsNullOrEmpty(r.Sha256)) sb.AppendLine($"  SHA-256: {r.Sha256}");
                         sb.AppendLine($"  Detail:  {r.Reason}");
                         sb.AppendLine();

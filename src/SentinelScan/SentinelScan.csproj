@@ -10,9 +10,9 @@
     <AssemblyName>SentinelScan</AssemblyName>
     <RootNamespace>SentinelScan</RootNamespace>
     <ApplicationIcon>Assets/SentinelScan.ico</ApplicationIcon>
-    <Version>6.5.0</Version>
-    <AssemblyVersion>6.5.0.0</AssemblyVersion>
-    <FileVersion>6.5.0.0</FileVersion>
+    <Version>6.6.0</Version>
+    <AssemblyVersion>6.6.0.0</AssemblyVersion>
+    <FileVersion>6.6.0.0</FileVersion>
     <Product>SentinelScan</Product>
     <Company>SentinelScan Open Source</Company>
     <Description>Modern standalone Windows &amp; macOS heuristic security scanner, quarantine vault, and system inspector.</Description>
@@ -23,11 +23,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="11.2.3" />
-    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.3" />
-    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
+    <PackageReference Include="Avalonia" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.24" />
+    <!-- Pin patched transitive dep (GHSA-xrw6-gwf8-vvr9 in <=0.21.2 via Avalonia) -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
 
 </Project>

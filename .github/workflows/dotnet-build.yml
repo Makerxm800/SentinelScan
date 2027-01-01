@@ -16,10 +16,35 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  test:
+    name: Build & Focused Tests (.NET 10)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build (warnings are failures to fix, not noise)
+        run: dotnet build SentinelScan.sln -c Release
+
+      - name: Run focused tests (isolated home, synthetic files only)
+        run: |
+          export HOME="$RUNNER_TEMP/sentinelscan-test-home"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$HOME"
+          dotnet run --project tests/SentinelScan.Tests -c Release -- test
+
   build-windows:
+    needs: test
     name: Windows Standalone .exe (.NET 10)
     runs-on: windows-latest
     timeout-minutes: 10
@@ -47,6 +72,11 @@ jobs:
             -p:DebugType=embedded `
             -o publish/win-x64
           Copy-Item publish/win-x64/SentinelScan.exe release-assets/SentinelScan-win-x64.exe
+          # Portable: exe + SentinelScan-data folder (all data stays beside the app)
+          New-Item -ItemType Directory -Force -Path portable/win-x64/SentinelScan-data | Out-Null
+          Copy-Item publish/win-x64/SentinelScan.exe portable/win-x64/SentinelScan.exe
+          Set-Content portable/win-x64/SentinelScan-data/README.txt "SentinelScan portable data folder. Settings, history, quarantine, scan cache and logs live here - your user profile is not touched. Keep this folder beside SentinelScan.exe. Updates stay portable."
+          Compress-Archive -Path portable/win-x64/* -DestinationPath release-assets/SentinelScan-win-x64-portable.zip -Force
 
       - name: Publish Standalone Windows ARM64 .exe
         shell: pwsh
@@ -61,14 +91,22 @@ jobs:
             -p:DebugType=embedded `
             -o publish/win-arm64
           Copy-Item publish/win-arm64/SentinelScan.exe release-assets/SentinelScan-win-arm64.exe
+          New-Item -ItemType Directory -Force -Path portable/win-arm64/SentinelScan-data | Out-Null
+          Copy-Item publish/win-arm64/SentinelScan.exe portable/win-arm64/SentinelScan.exe
+          Set-Content portable/win-arm64/SentinelScan-data/README.txt "SentinelScan portable data folder. Settings, history, quarantine, scan cache and logs live here - your user profile is not touched. Keep this folder beside SentinelScan.exe. Updates stay portable."
+          Compress-Archive -Path portable/win-arm64/* -DestinationPath release-assets/SentinelScan-win-arm64-portable.zip -Force
 
-      - name: Upload Windows .exe Artifacts
+      - name: Upload Windows Artifacts (.exe + portable .zip)
         uses: actions/upload-artifact@v7
         with:
           name: windows-binaries
-          path: release-assets/*.exe
+          path: |
+            release-assets/*.exe
+            release-assets/*.zip
+          if-no-files-found: error
 
   build-macos:
+    needs: test
     name: macOS Native .app Bundle (.NET 10)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -159,6 +197,7 @@ jobs:
         with:
           name: macos-binaries
           path: release-assets/*.zip
+          if-no-files-found: error
 
   attach-to-release:
     name: Attach Binaries to GitHub Release
@@ -166,6 +205,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
 
     steps:
       - name: Download Windows Artifacts
@@ -186,7 +227,22 @@ jobs:
           TAG_FROM_INPUT: ${{ inputs.release_tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
           cd dist-upload
+          # Exact asset gate: 6 binaries + SHA256SUMS.txt, nothing else.
+          EXPECTED="SentinelScan-macos-arm64.zip
+          SentinelScan-macos-x64.zip
+          SentinelScan-win-arm64-portable.zip
+          SentinelScan-win-arm64.exe
+          SentinelScan-win-x64-portable.zip
+          SentinelScan-win-x64.exe"
+          ACTUAL="$(ls SentinelScan-* | sort)"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "Asset gate failed. Expected:"; echo "$EXPECTED"
+            echo "Actual:"; echo "$ACTUAL"
+            exit 1
+          fi
           sha256sum SentinelScan-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
           TARGET_TAG="${TAG_FROM_INPUT:-$REF_NAME}"
           gh release upload "${TARGET_TAG}" SentinelScan-* SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" --clobber

@@ -28,7 +28,7 @@ namespace SentinelScan.UI.Views
         private readonly Action<bool> _closeModal;
 
         private readonly string _originalThemeName;
-        private LayoutMode _selectedLayout;
+        private string _selectedThemeName;
 
         private readonly Border _sidebarBorder;
         private readonly Border _footerBorder;
@@ -37,7 +37,9 @@ namespace SentinelScan.UI.Views
         private readonly TextBlock _headerSub;
 
         private readonly List<NavRailButton> _catButtons = new List<NavRailButton>();
-        private readonly List<LayoutChoiceCard> _layoutCards = new List<LayoutChoiceCard>();
+        private readonly List<ThemeSwatchCard> _themeCards = new List<ThemeSwatchCard>();
+        private readonly List<Border> _infoCards = new List<Border>();
+        private readonly List<TextBlock> _infoTexts = new List<TextBlock>();
         private readonly List<ActionButton> _buttons = new List<ActionButton>();
         private readonly List<TextBlock> _headings = new List<TextBlock>();
         private readonly List<TextBlock> _captions = new List<TextBlock>();
@@ -70,19 +72,21 @@ namespace SentinelScan.UI.Views
         private readonly SettingToggleCard _realNotificationsToggle;
         private readonly SettingToggleCard _virusThreatNotificationsToggle;
         private readonly SettingToggleCard _scanNotificationsToggle;
-        private readonly SettingToggleCard _updateNotificationsToggle;
 
         private readonly ComboBox _sensitivityCombo;
         private readonly ComboBox _maxFileSizeCombo;
-        private readonly ComboBox _themeCombo;
         private readonly ListBox _exclusionsList;
+        private TextBlock? _portableStatusText;
+        private TextBlock? _storagePathText;
 
         private readonly Control _protectionPage;
         private readonly Control _malwarebytesPage;
         private readonly Control _notificationsPage;
         private readonly Control _appearancePage;
         private readonly Control _scannerPage;
-        private readonly Control _exclusionsPage;
+        private readonly Control _storagePage;
+        private readonly Control _updatesPage;
+        private readonly Control _aboutPage;
 
         public event EventHandler? SettingsApplied;
         public event EventHandler? CheckUpdatesRequested;
@@ -100,8 +104,8 @@ namespace SentinelScan.UI.Views
             _closeModal = closeModal;
             _notifications = notifications;
 
-            _originalThemeName = _store.Settings.ThemeName;
-            _selectedLayout = _store.Settings.Layout;
+            _originalThemeName = ThemeManager.SelectedName;
+            _selectedThemeName = ThemeManager.SelectedName;
 
             Width = 880;
             Height = 610;
@@ -157,7 +161,7 @@ namespace SentinelScan.UI.Views
 
             _detectPackedToggle = new SettingToggleCard(
                 "Packed & Obfuscated Executable Detection",
-                "Flag heavily encrypted or obfuscated executables commonly used to conceal malware payloads.",
+                "Packed-looking executables staged in Temp are flagged for review. Entropy alone never flags a normal file.",
                 SvgIcons.Scan,
                 _store.Settings.DetectHighEntropyBinaries);
 
@@ -167,9 +171,10 @@ namespace SentinelScan.UI.Views
                 SvgIcons.Folder,
                 _store.Settings.ScanHiddenFiles);
 
+            // THE one update toggle in the whole app (Settings -> Updates).
             _checkUpdatesStartupToggle = new SettingToggleCard(
-                "Automatic Update Check on Launch",
-                "Check GitHub Releases silently at startup and alert you when a newer standalone version is ready.",
+                "Check for updates on launch",
+                "Check GitHub Releases silently at startup and tell you when a newer version is ready. This is the only update switch in SentinelScan.",
                 SvgIcons.UpdateArrows,
                 _store.Settings.CheckUpdatesOnStartup);
 
@@ -259,12 +264,6 @@ namespace SentinelScan.UI.Views
                 SvgIcons.Scan,
                 _store.Settings.NotificationScanEvents);
 
-            _updateNotificationsToggle = new SettingToggleCard(
-                "Software Update Events",
-                "Notify when a new standalone SentinelScan release is available on GitHub Releases.",
-                SvgIcons.UpdateArrows,
-                _store.Settings.NotificationUpdateEvents);
-
             _sensitivityCombo = new ComboBox
             {
                 MinWidth = 260,
@@ -293,34 +292,20 @@ namespace SentinelScan.UI.Views
                 }
             };
 
-            _themeCombo = new ComboBox
-            {
-                MinWidth = 230,
-                Height = 38,
-                CornerRadius = new CornerRadius(8),
-                ItemsSource = ThemeManager.ThemeNames
-            };
-            _themeCombo.SelectionChanged += (_, _) =>
-            {
-                if (_themeCombo.SelectedItem is string tName)
-                {
-                    ThemeManager.SetTheme(tName);
-                    ApplyModalTheme(ThemeManager.Current);
-                }
-            };
-
             _exclusionsList = new ListBox
             {
                 Height = 145,
                 CornerRadius = new CornerRadius(8)
             };
 
+            _appearancePage = BuildAppearancePage();
             _protectionPage = BuildProtectionPage();
             _malwarebytesPage = BuildMalwarebytesPage();
-            _notificationsPage = BuildNotificationsPage();
-            _appearancePage = BuildAppearancePage();
             _scannerPage = BuildScannerPage();
-            _exclusionsPage = BuildExclusionsPage();
+            _notificationsPage = BuildNotificationsPage();
+            _storagePage = BuildStoragePage();
+            _updatesPage = BuildUpdatesPage();
+            _aboutPage = BuildAboutPage();
 
             var mainGrid = new Grid
             {
@@ -354,16 +339,15 @@ namespace SentinelScan.UI.Views
             };
             _headerSub = new TextBlock
             {
-                Text = "Real-time shields, Malwarebytes-style advanced protections, notifications, theme & layout, and exclusions.",
+                Text = "Appearance, protection, scanning, notifications, storage, updates, and about SentinelScan.",
                 FontSize = 12
             };
             titleStack.Children.Add(_headerTitle);
             titleStack.Children.Add(_headerSub);
             Grid.SetColumn(titleStack, 1);
 
-            var closeXBtn = new ActionButton(string.Empty, SvgIcons.XMark, ActionButtonStyle.Surface, 34, 34, 8);
+            var closeXBtn = new CloseButton(34);
             closeXBtn.Clicked += (_, _) => RevertPreviewAndCancel();
-            _buttons.Add(closeXBtn);
             Grid.SetColumn(closeXBtn, 2);
 
             topBar.Children.Add(gearBadge);
@@ -385,12 +369,14 @@ namespace SentinelScan.UI.Views
 
             (string Key, string Label, string Icon)[] tabs =
             {
+                ("Appearance", "Appearance", SvgIcons.LayoutSidebar),
                 ("Protection", "Protection & Web", SvgIcons.ShieldCheck),
                 ("AdvancedShields", "Advanced Shields", SvgIcons.ShieldAlert),
+                ("Scanner", "Scanning", SvgIcons.Microscope),
                 ("Notifications", "Notifications", SvgIcons.Bell),
-                ("Appearance", "Theme & Layout", SvgIcons.LayoutSidebar),
-                ("Scanner", "Detection Engine", SvgIcons.Microscope),
-                ("Exclusions", "Exclusions & Data", SvgIcons.Folder)
+                ("Storage", "Storage & Portable", SvgIcons.Folder),
+                ("Updates", "Updates", SvgIcons.UpdateArrows),
+                ("About", "About", SvgIcons.About)
             };
 
             foreach (var t in tabs)
@@ -422,14 +408,9 @@ namespace SentinelScan.UI.Views
             // Bottom Footer Bar
             var footerGrid = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"),
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
                 Margin = new Thickness(20, 12, 20, 12)
             };
-
-            var checkUpdBtn = new ActionButton("Check for Updates", SvgIcons.UpdateArrows, ActionButtonStyle.Surface, 165, 36);
-            checkUpdBtn.Clicked += (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty);
-            _buttons.Add(checkUpdBtn);
-            Grid.SetColumn(checkUpdBtn, 0);
 
             var cancelBtn = new ActionButton("Cancel", null, ActionButtonStyle.Surface, 96, 36)
             {
@@ -437,14 +418,13 @@ namespace SentinelScan.UI.Views
             };
             cancelBtn.Clicked += (_, _) => RevertPreviewAndCancel();
             _buttons.Add(cancelBtn);
-            Grid.SetColumn(cancelBtn, 2);
+            Grid.SetColumn(cancelBtn, 1);
 
             var saveBtn = new ActionButton("Save & Apply", SvgIcons.CheckCircle, ActionButtonStyle.PrimaryBlue, 142, 36);
             saveBtn.Clicked += (_, _) => SaveAndClose();
             _buttons.Add(saveBtn);
-            Grid.SetColumn(saveBtn, 3);
+            Grid.SetColumn(saveBtn, 2);
 
-            footerGrid.Children.Add(checkUpdBtn);
             footerGrid.Children.Add(cancelBtn);
             footerGrid.Children.Add(saveBtn);
 
@@ -462,7 +442,7 @@ namespace SentinelScan.UI.Views
             Child = mainGrid;
 
             LoadFromSettings();
-            SelectCategory("Protection");
+            SelectCategory("Appearance");
             ApplyModalTheme(ThemeManager.Current);
         }
 
@@ -505,7 +485,6 @@ namespace SentinelScan.UI.Views
             stack.Children.Add(_realNotificationsToggle);
             stack.Children.Add(_virusThreatNotificationsToggle);
             stack.Children.Add(_scanNotificationsToggle);
-            stack.Children.Add(_updateNotificationsToggle);
 
             var testBtn = new ActionButton("Send Test Notification", SvgIcons.Bell, ActionButtonStyle.Surface, 198, 36)
             {
@@ -529,43 +508,187 @@ namespace SentinelScan.UI.Views
 
         private Control BuildAppearancePage()
         {
-            var stack = new StackPanel { Spacing = 14, Margin = new Thickness(0, 0, 8, 0) };
-            stack.Children.Add(MakeHeading("Color Theme & Navigation Layout"));
-            stack.Children.Add(MakeCaption("Customize SentinelScan's color palette and navigation bar position here in Settings."));
+            var stack = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 8, 0) };
+            stack.Children.Add(MakeHeading("Appearance"));
+            stack.Children.Add(MakeCaption("Simple themes that work whole-app. Pick one — it applies instantly as a preview, Save keeps it, Cancel puts the old one back. Device follows your system light/dark setting."));
 
-            var themeBox = new StackPanel { Spacing = 6 };
-            var themeLbl = new TextBlock { Text = "Color Theme (Live Preview)", FontSize = 13, FontWeight = FontWeight.SemiBold };
-            _headings.Add(themeLbl);
-            themeBox.Children.Add(themeLbl);
-            themeBox.Children.Add(_themeCombo);
-            stack.Children.Add(themeBox);
-
-            var layoutLbl = new TextBlock { Text = "Navigation Bar Layout", FontSize = 13, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 4, 0, 0) };
-            _headings.Add(layoutLbl);
-            stack.Children.Add(layoutLbl);
-
-            var layoutGrid = new UniformGrid { Columns = 2 };
-            (LayoutMode Mode, string Name, string Desc, string Icon)[] layouts =
+            // The themes themselves are the picker: compact swatch grid,
+            // exactly one card selected, Device is a card in the same grid.
+            var grid = new UniformGrid { Columns = 3 };
+            foreach (string name in ThemeManager.ThemeNames)
             {
-                (LayoutMode.Sidebar, "Left Sidebar", "Full icon + label rail on the left", SvgIcons.LayoutSidebar),
-                (LayoutMode.Compact, "Compact Rail", "Slim icon-only rail for maximum space", SvgIcons.LayoutCompact),
-                (LayoutMode.Topbar, "Top Tab Bar", "Horizontal navigation bar under header", SvgIcons.LayoutTopbar),
-                (LayoutMode.BottomDock, "Bottom Dock", "Centered floating pill bar at bottom", SvgIcons.LayoutBottomDock)
-            };
-
-            foreach (var l in layouts)
-            {
-                var card = new LayoutChoiceCard(l.Mode, l.Name, l.Desc, l.Icon);
-                card.Chosen += (_, mode) =>
+                var card = new ThemeSwatchCard(name);
+                card.Chosen += (_, chosen) =>
                 {
-                    _selectedLayout = mode;
-                    RefreshLayoutSelection();
+                    _selectedThemeName = chosen;
+                    ThemeManager.SetTheme(chosen);
+                    RefreshThemeSelection();
+                    ApplyModalTheme(ThemeManager.Current);
                 };
-                _layoutCards.Add(card);
-                layoutGrid.Children.Add(card);
+                _themeCards.Add(card);
+                grid.Children.Add(card);
             }
+            stack.Children.Add(grid);
+            RefreshThemeSelection();
 
-            stack.Children.Add(layoutGrid);
+            stack.Children.Add(MakeCaption("Navigation is one clear sidebar (icon + label). On a narrow window it collapses to an icon rail by itself — there is no second navigation to configure."));
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
+        }
+
+        private void RefreshThemeSelection()
+        {
+            foreach (ThemeSwatchCard card in _themeCards)
+            {
+                card.SetSelected(string.Equals(card.ThemeName, _selectedThemeName, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        private Border MakeInfoCard(string title, string body, out TextBlock bodyBlock)
+        {
+            var titleBlock = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.SemiBold };
+            _headings.Add(titleBlock);
+            bodyBlock = new TextBlock { Text = body, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, LineHeight = 19 };
+            _infoTexts.Add(bodyBlock);
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(14, 12),
+                Child = new StackPanel { Spacing = 5, Children = { titleBlock, bodyBlock } }
+            };
+            _infoCards.Add(card);
+            return card;
+        }
+
+        private Control BuildStoragePage()
+        {
+            var stack = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 8, 0) };
+            stack.Children.Add(MakeHeading("Storage & Portable Mode"));
+            stack.Children.Add(MakeCaption("Everything SentinelScan stores — settings, history, quarantine, scan cache, logs, update staging — lives in one data folder."));
+
+            string modeTitle = _store.IsPortable ? "Portable mode is ON" : "Installed mode (data in your profile)";
+            string modeBody = _store.IsPortable
+                ? $"Data folder: {_store.BaseDirectory}\nBeside the app, so you can carry SentinelScan on a USB drive. Your user profile is not touched. Updates stay portable."
+                : $"Data folder: {_store.BaseDirectory}\nTurn portable mode on to keep everything in a {AppDataStore.PortableDirectoryName} folder beside the app instead (USB-friendly, profile untouched).";
+            stack.Children.Add(MakeInfoCard(modeTitle, modeBody, out _storagePathText));
+
+            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var togglePortableBtn = new ActionButton(
+                _store.IsPortable ? "Turn portable mode off" : "Turn portable mode on",
+                SvgIcons.Folder, ActionButtonStyle.PrimaryBlue, 216, 38)
+            { Margin = new Thickness(0, 0, 10, 8) };
+            togglePortableBtn.Clicked += (_, _) =>
+            {
+                (bool ok, string message) = _store.IsPortable
+                    ? _store.DisablePortableMode()
+                    : _store.EnablePortableMode();
+                if (_portableStatusText != null)
+                {
+                    _portableStatusText.Text = message;
+                }
+                togglePortableBtn.IsActionEnabled = !ok;
+            };
+            _buttons.Add(togglePortableBtn);
+            btnRow.Children.Add(togglePortableBtn);
+
+            var openDataBtn = new ActionButton("Open data folder", null, ActionButtonStyle.Surface, 162, 38)
+            { Margin = new Thickness(0, 0, 10, 8) };
+            openDataBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_store.BaseDirectory);
+            _buttons.Add(openDataBtn);
+            btnRow.Children.Add(openDataBtn);
+
+            var clearCacheBtn = new ActionButton("Clear scan cache", null, ActionButtonStyle.Surface, 162, 38)
+            { Margin = new Thickness(0, 0, 10, 8) };
+            clearCacheBtn.Clicked += (_, _) =>
+            {
+                try
+                {
+                    string cacheFile = System.IO.Path.Combine(_store.CacheDirectory, "scan-cache.json");
+                    if (System.IO.File.Exists(cacheFile))
+                    {
+                        System.IO.File.Delete(cacheFile);
+                    }
+                    if (_portableStatusText != null)
+                    {
+                        _portableStatusText.Text = "Scan cache cleared. The next scan re-inspects every file; after that, unchanged clean files are skipped again.";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (_portableStatusText != null)
+                    {
+                        _portableStatusText.Text = $"Could not clear the scan cache: {ex.Message}";
+                    }
+                }
+            };
+            _buttons.Add(clearCacheBtn);
+            btnRow.Children.Add(clearCacheBtn);
+            stack.Children.Add(btnRow);
+
+            stack.Children.Add(MakeInfoCard("How switching works",
+                "Switching copies your data merge-safe (existing files are never overwritten) and takes effect on the next launch. Nothing is deleted: turning portable off keeps the SentinelScan-data folder, just marked off. If the app folder is read-only, portable mode says so honestly and changes nothing.",
+                out _portableStatusText));
+
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
+        }
+
+        private Control BuildUpdatesPage()
+        {
+            var stack = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 8, 0) };
+            stack.Children.Add(MakeHeading("Updates"));
+            stack.Children.Add(MakeCaption("One update switch, one place. SentinelScan updates itself from GitHub Releases — download, SHA-256 verify, silent install, restart."));
+
+            stack.Children.Add(_checkUpdatesStartupToggle);
+
+            string lastChecked = _store.Settings.LastUpdateCheckUtc.HasValue
+                ? $"Last checked: {_store.Settings.LastUpdateCheckUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
+                : "Not checked yet this install.";
+            string modeNote = _store.IsPortable
+                ? "Portable install: updates download the portable zip and swap only the app — your SentinelScan-data folder stays exactly as it is."
+                : "Installed copy: updates replace the app in place and restart it.";
+            stack.Children.Add(MakeInfoCard(
+                $"SentinelScan v{UpdateCheckerService.CurrentVersionString}",
+                $"{lastChecked}\n{modeNote}",
+                out _));
+
+            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var checkBtn = new ActionButton("Check for Updates", SvgIcons.UpdateArrows, ActionButtonStyle.PrimaryBlue, 196, 38)
+            { Margin = new Thickness(0, 0, 10, 8) };
+            checkBtn.Clicked += (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty);
+            _buttons.Add(checkBtn);
+            btnRow.Children.Add(checkBtn);
+
+            var releasesBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 196, 38)
+            { Margin = new Thickness(0, 0, 10, 8) };
+            releasesBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(UpdateCheckerService.ReleasesPageUrl);
+            _buttons.Add(releasesBtn);
+            btnRow.Children.Add(releasesBtn);
+            stack.Children.Add(btnRow);
+
+            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
+        }
+
+        private Control BuildAboutPage()
+        {
+            var stack = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 8, 0) };
+            stack.Children.Add(MakeHeading("About SentinelScan"));
+            string osLabel = OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : "Desktop";
+            string modeLabel = _store.IsPortable ? "Portable" : "Installed";
+            stack.Children.Add(MakeCaption($"Version {UpdateCheckerService.CurrentVersionString}  ·  {osLabel}  ·  {modeLabel}  ·  Free & open source (MIT)"));
+            stack.Children.Add(MakeInfoCard("Private by design",
+                "Zero telemetry. No data collection, no account, no tracking, no ads. Your files are inspected on this device only — nothing is uploaded. The only network calls are the ones you can see: update checks (Settings -> Updates) and Web Shield monitoring you control.", out _));
+            stack.Children.Add(MakeInfoCard("Protection layers",
+                "Heuristic file scanner (real threats only — strong/combined indicators, clean files stay clean), real-time folder shield, encrypted quarantine, live Web & IP shield, advanced ransomware/exploit/script/email/webcam shields, plus processes, startup, firewall, shredder, history and definitions tools.", out _));
+            stack.Children.Add(MakeInfoCard($"What's new in v{UpdateCheckerService.CurrentVersionString}",
+                "Dashboard protection hero and whole-app restyle, much faster Quick/Deep scans, exactly one update toggle, portable mode, simple whole-app themes, typed two-line X with remade window controls, new settings gear and CPU Processes icon — and this About section in Settings, not a tab.", out _));
+            stack.Children.Add(MakeInfoCard("Where your data lives",
+                $"{(_store.IsPortable ? "Portable mode is on" : "Installed mode")}. Settings, history, quarantine, scan cache and logs live in:\n{_store.BaseDirectory}", out _));
+            stack.Children.Add(MakeInfoCard("Honest limits",
+                "Heuristic detection flags strong threat patterns; no scanner catches everything. SentinelScan works alongside Windows Defender / macOS XProtect, not instead of them. Builds are unsigned/unnotarized, so your OS may warn on first launch.", out _));
+            var releasesBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 196, 38);
+            releasesBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(UpdateCheckerService.ReleasesPageUrl);
+            _buttons.Add(releasesBtn);
+            stack.Children.Add(releasesBtn);
             return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
         }
 
@@ -597,23 +720,14 @@ namespace SentinelScan.UI.Views
             combosRow.Children.Add(sizeStack);
             stack.Children.Add(combosRow);
 
-            return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
-        }
-
-        private Control BuildExclusionsPage()
-        {
-            var stack = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 8, 0) };
-            stack.Children.Add(MakeHeading("Excluded Folders & Updates"));
-            stack.Children.Add(MakeCaption("Skip trusted large directories during scans and manage startup update checks."));
-            stack.Children.Add(_checkUpdatesStartupToggle);
-
-            var exclLbl = new TextBlock { Text = "Excluded Scan Folders", FontSize = 13, FontWeight = FontWeight.SemiBold };
+            var exclLbl = new TextBlock { Text = "Excluded scan folders", FontSize = 13, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
             _headings.Add(exclLbl);
             stack.Children.Add(exclLbl);
+            stack.Children.Add(MakeCaption("Trusted large folders skipped during Quick, Deep, and Custom scans."));
             stack.Children.Add(_exclusionsList);
 
-            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
-            var addBtn = new ActionButton("Add Folder...", SvgIcons.Folder, ActionButtonStyle.Surface, 138, 34) { Margin = new Thickness(0, 0, 8, 6) };
+            var exclBtnRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var addBtn = new ActionButton("Add Folder...", SvgIcons.Folder, ActionButtonStyle.Surface, 138, 36) { Margin = new Thickness(0, 0, 8, 6) };
             addBtn.Clicked += async (_, _) =>
             {
                 TopLevel? top = TopLevel.GetTopLevel(this);
@@ -639,7 +753,7 @@ namespace SentinelScan.UI.Views
             };
             _buttons.Add(addBtn);
 
-            var remBtn = new ActionButton("Remove Selected", SvgIcons.XMark, ActionButtonStyle.Surface, 148, 34) { Margin = new Thickness(0, 0, 8, 6) };
+            var remBtn = new ActionButton("Remove Selected", SvgIcons.XMark, ActionButtonStyle.Surface, 158, 36) { Margin = new Thickness(0, 0, 8, 6) };
             remBtn.Clicked += (_, _) =>
             {
                 if (_exclusionsList.SelectedItem is string sel)
@@ -650,15 +764,9 @@ namespace SentinelScan.UI.Views
                 }
             };
             _buttons.Add(remBtn);
-
-            var dataBtn = new ActionButton("Open App Data Folder", null, ActionButtonStyle.Surface, 172, 34) { Margin = new Thickness(0, 0, 8, 6) };
-            dataBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_store.BaseDirectory);
-            _buttons.Add(dataBtn);
-
-            btnRow.Children.Add(addBtn);
-            btnRow.Children.Add(remBtn);
-            btnRow.Children.Add(dataBtn);
-            stack.Children.Add(btnRow);
+            exclBtnRow.Children.Add(addBtn);
+            exclBtnRow.Children.Add(remBtn);
+            stack.Children.Add(exclBtnRow);
 
             return UiFactory.ApplySmoothScroll(new ScrollViewer { Content = stack });
         }
@@ -677,7 +785,7 @@ namespace SentinelScan.UI.Views
             return tb;
         }
 
-        private void SelectCategory(string key)
+        public void SelectCategory(string key)
         {
             foreach (NavRailButton btn in _catButtons)
             {
@@ -686,21 +794,22 @@ namespace SentinelScan.UI.Views
 
             _pageHost.Child = key switch
             {
+                "Protection" => _protectionPage,
                 "AdvancedShields" => _malwarebytesPage,
-                "Notifications" => _notificationsPage,
-                "Appearance" => _appearancePage,
                 "Scanner" => _scannerPage,
-                "Exclusions" => _exclusionsPage,
-                _ => _protectionPage
+                "Notifications" => _notificationsPage,
+                "Storage" => _storagePage,
+                "Updates" => _updatesPage,
+                "About" => _aboutPage,
+                _ => _appearancePage
             };
         }
 
         private void LoadFromSettings()
         {
             AppSettings s = _store.Settings;
-            _themeCombo.SelectedItem = s.ThemeName;
-            _selectedLayout = s.Layout;
-            RefreshLayoutSelection();
+            _selectedThemeName = ThemeManager.SelectedName;
+            RefreshThemeSelection();
 
             _sensitivityCombo.SelectedIndex = s.HighEntropyThreshold <= 7.05
                 ? 0
@@ -718,17 +827,9 @@ namespace SentinelScan.UI.Views
             _exclusionsList.ItemsSource = new List<string>(s.ExcludedDirectories);
         }
 
-        private void RefreshLayoutSelection()
-        {
-            foreach (LayoutChoiceCard c in _layoutCards)
-            {
-                c.SetSelected(c.Mode == _selectedLayout);
-            }
-        }
-
         private void RevertPreviewAndCancel()
         {
-            if (!string.Equals(ThemeManager.Current.Name, _originalThemeName, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(ThemeManager.SelectedName, _originalThemeName, StringComparison.OrdinalIgnoreCase))
             {
                 ThemeManager.SetTheme(_originalThemeName);
             }
@@ -739,13 +840,9 @@ namespace SentinelScan.UI.Views
         {
             AppSettings s = _store.Settings;
 
-            if (_themeCombo.SelectedItem is string theme)
-            {
-                s.ThemeName = theme;
-                ThemeManager.SetTheme(theme);
-            }
-
-            s.Layout = _selectedLayout;
+            s.ThemeName = _selectedThemeName;
+            ThemeManager.SetTheme(_selectedThemeName);
+            s.Layout = LayoutMode.Sidebar; // one navigation now; migrate old choices
             s.AutoStartRealtimeShield = _realtimeShieldToggle.IsChecked;
             s.EnableWebProtection = _webShieldToggle.IsChecked;
             s.AutoQuarantineCriticalRealtime = _autoQuarantineToggle.IsChecked;
@@ -773,7 +870,7 @@ namespace SentinelScan.UI.Views
             s.EnableRealNotifications = _realNotificationsToggle.IsChecked;
             s.NotificationVirusThreatEvents = _virusThreatNotificationsToggle.IsChecked;
             s.NotificationScanEvents = _scanNotificationsToggle.IsChecked;
-            s.NotificationUpdateEvents = _updateNotificationsToggle.IsChecked;
+            s.NotificationUpdateEvents = s.CheckUpdatesOnStartup; // mirrored single switch
 
             s.HighEntropyThreshold = _sensitivityCombo.SelectedIndex switch
             {
@@ -831,7 +928,22 @@ namespace SentinelScan.UI.Views
             _footerBorder.BorderBrush = p.BorderBrush;
 
             foreach (NavRailButton b in _catButtons) b.RefreshAppearance();
-            foreach (LayoutChoiceCard lc in _layoutCards) lc.ApplyTheme(p);
+            foreach (ThemeSwatchCard tc in _themeCards) tc.ApplyTheme(p);
+            foreach (Border card in _infoCards)
+            {
+                card.Background = p.SurfaceAltBrush;
+                card.BorderBrush = p.BorderBrush;
+            }
+            foreach (TextBlock info in _infoTexts) info.Foreground = p.TextSecondaryBrush;
+            foreach (ComboBox combo in new[] { _sensitivityCombo, _maxFileSizeCombo })
+            {
+                combo.Background = p.SurfaceAltBrush;
+                combo.Foreground = p.TextPrimaryBrush;
+                combo.BorderBrush = p.BorderBrush;
+            }
+            _exclusionsList.Background = p.SurfaceAltBrush;
+            _exclusionsList.Foreground = p.TextPrimaryBrush;
+            _exclusionsList.BorderBrush = p.BorderBrush;
             foreach (ActionButton btn in _buttons) btn.RefreshColors();
             foreach (TextBlock h in _headings) h.Foreground = p.TextPrimaryBrush;
             foreach (TextBlock c in _captions) c.Foreground = p.TextMutedBrush;
@@ -861,44 +973,87 @@ namespace SentinelScan.UI.Views
             _realNotificationsToggle.ApplyTheme(p);
             _virusThreatNotificationsToggle.ApplyTheme(p);
             _scanNotificationsToggle.ApplyTheme(p);
-            _updateNotificationsToggle.ApplyTheme(p);
         }
 
-        private sealed class LayoutChoiceCard : Border
+        /// <summary>
+        /// One theme in the Appearance swatch grid. The card previews the
+        /// theme's own background/surface/accent/border, so what you see is
+        /// what the whole app becomes. Exactly one card is selected.
+        /// </summary>
+        private sealed class ThemeSwatchCard : Border
         {
-            public LayoutMode Mode { get; }
-            private readonly PathIcon _icon;
-            private readonly TextBlock _title;
-            private readonly TextBlock _desc;
+            public string ThemeName { get; }
+            private readonly Border _preview;
+            private readonly Border _previewSurface;
+            private readonly Border _previewAccent;
+            private readonly TextBlock _name;
+            private readonly TextBlock _kind;
+            private readonly PathIcon _check;
             private bool _selected;
             private bool _hovered;
 
-            public event EventHandler<LayoutMode>? Chosen;
+            public event EventHandler<string>? Chosen;
 
-            public LayoutChoiceCard(LayoutMode mode, string title, string desc, string iconSvg)
+            public ThemeSwatchCard(string themeName)
             {
-                Mode = mode;
+                ThemeName = themeName;
                 Margin = new Thickness(0, 0, 10, 10);
-                Padding = new Thickness(13, 11);
+                Padding = new Thickness(10);
                 CornerRadius = new CornerRadius(10);
                 BorderThickness = new Thickness(1.5);
                 Cursor = new Cursor(StandardCursorType.Hand);
+                Focusable = true;
                 RenderTransformOrigin = RelativePoint.Center;
                 RenderTransform = UiAnim.Identity;
                 Transitions = UiAnim.CreateControlTransitions();
 
-                _icon = SvgIcons.Create(iconSvg, 20, Brushes.White);
-                _title = new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold };
-                _desc = new TextBlock { Text = desc, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+                ThemePalette preview = ThemeManager.GetPalette(themeName);
+                _previewAccent = new Border
+                {
+                    Height = 8,
+                    CornerRadius = new CornerRadius(4),
+                    Margin = new Thickness(8, 0, 8, 8),
+                    VerticalAlignment = VerticalAlignment.Bottom
+                };
+                _previewSurface = new Border
+                {
+                    Height = 22,
+                    CornerRadius = new CornerRadius(5),
+                    Margin = new Thickness(8, 8, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    BorderThickness = new Thickness(1)
+                };
+                var previewGrid = new Grid();
+                previewGrid.Children.Add(_previewSurface);
+                previewGrid.Children.Add(_previewAccent);
+                _preview = new Border
+                {
+                    Height = 52,
+                    CornerRadius = new CornerRadius(7),
+                    BorderThickness = new Thickness(1),
+                    ClipToBounds = true,
+                    Child = previewGrid
+                };
 
-                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-                var iconWrap = new Border { Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center, Child = _icon };
-                var txt = new StackPanel { Spacing = 2, Children = { _title, _desc } };
-                Grid.SetColumn(iconWrap, 0);
-                Grid.SetColumn(txt, 1);
-                row.Children.Add(iconWrap);
-                row.Children.Add(txt);
-                Child = row;
+                _name = new TextBlock { Text = themeName, FontSize = 13, FontWeight = FontWeight.SemiBold };
+                _kind = new TextBlock
+                {
+                    Text = string.Equals(themeName, "Device", StringComparison.OrdinalIgnoreCase)
+                        ? "Follows system"
+                        : (preview.IsLight ? "Light" : "Dark"),
+                    FontSize = 11
+                };
+                _check = SvgIcons.Create(SvgIcons.CheckCircle, 16, Brushes.White);
+                _check.IsVisible = false;
+
+                var labelRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                var labelStack = new StackPanel { Spacing = 1, Children = { _name, _kind } };
+                Grid.SetColumn(labelStack, 0);
+                Grid.SetColumn(_check, 1);
+                labelRow.Children.Add(labelStack);
+                labelRow.Children.Add(_check);
+
+                Child = new StackPanel { Spacing = 8, Children = { _preview, labelRow } };
 
                 UiSafeClick.Attach(
                     this,
@@ -908,33 +1063,49 @@ namespace SentinelScan.UI.Views
                         RenderTransform = pressed ? UiAnim.Pressed : (hovered ? UiAnim.Hover : UiAnim.Identity);
                         ApplyTheme(ThemeManager.Current);
                     },
-                    _ => Chosen?.Invoke(this, Mode));
+                    _ => Chosen?.Invoke(this, ThemeName));
+                KeyDown += (_, e) =>
+                {
+                    if (e.Key == Avalonia.Input.Key.Enter || e.Key == Avalonia.Input.Key.Space)
+                    {
+                        e.Handled = true;
+                        Chosen?.Invoke(this, ThemeName);
+                    }
+                };
 
                 ApplyTheme(ThemeManager.Current);
             }
 
-            public void SetSelected(bool sel)
+            public void SetSelected(bool selected)
             {
-                _selected = sel;
+                _selected = selected;
                 ApplyTheme(ThemeManager.Current);
             }
 
-            public void ApplyTheme(ThemePalette p)
+            public void ApplyTheme(ThemePalette current)
             {
+                ThemePalette preview = ThemeManager.GetPalette(ThemeName);
+                _preview.Background = preview.BgPrimaryBrush;
+                _preview.BorderBrush = preview.BorderBrush;
+                _previewSurface.Background = preview.SurfaceBrush;
+                _previewSurface.BorderBrush = preview.BorderBrush;
+                _previewAccent.Background = preview.AccentBrush;
+
                 if (_selected)
                 {
-                    Background = new SolidColorBrush(Color.FromArgb(42, p.Accent.R, p.Accent.G, p.Accent.B));
-                    BorderBrush = p.AccentBrush;
-                    _icon.Foreground = p.AccentBrush;
+                    Background = new SolidColorBrush(Color.FromArgb(36, current.Accent.R, current.Accent.G, current.Accent.B));
+                    BorderBrush = current.AccentBrush;
+                    _check.Foreground = current.AccentBrush;
+                    _check.IsVisible = true;
                 }
                 else
                 {
-                    Background = _hovered ? p.SurfaceHoverBrush : p.SurfaceAltBrush;
-                    BorderBrush = p.BorderBrush;
-                    _icon.Foreground = p.TextSecondaryBrush;
+                    Background = _hovered ? current.SurfaceHoverBrush : current.SurfaceAltBrush;
+                    BorderBrush = current.BorderBrush;
+                    _check.IsVisible = false;
                 }
-                _title.Foreground = p.TextPrimaryBrush;
-                _desc.Foreground = p.TextMutedBrush;
+                _name.Foreground = current.TextPrimaryBrush;
+                _kind.Foreground = current.TextMutedBrush;
             }
         }
     }

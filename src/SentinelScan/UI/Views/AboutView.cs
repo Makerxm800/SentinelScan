@@ -1,9 +1,13 @@
 using System;
-using System.Threading.Tasks;
+using System.Collections.Generic;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Transformation;
+using Avalonia.Threading;
 using SentinelScan.Models;
 using SentinelScan.Services;
 using SentinelScan.Themes;
@@ -11,46 +15,61 @@ using SentinelScan.UI.Controls;
 
 namespace SentinelScan.UI.Views
 {
+    /// <summary>
+    /// Info page: everything about SentinelScan in one place — what it is,
+    /// private by design, protection layers, where data lives (installed
+    /// vs portable), version/platforms, and only the latest what's new.
+    /// Updates themselves live in Settings -> Updates (one switch, one
+    /// place); this page only reports the last known update status.
+    /// </summary>
     public sealed class AboutView : ThemedViewBase
     {
         private readonly AppDataStore _store;
-        private readonly UpdateCheckerService _updateChecker;
 
         private readonly TextBlock _titleBlock;
         private readonly TextBlock _versionBlock;
-
-        private readonly Border _updatesCard;
-        private readonly TextBlock _updatesHeader;
+        private readonly List<Border> _cards = new List<Border>();
+        private readonly List<TextBlock> _headings = new List<TextBlock>();
+        private readonly List<TextBlock> _bodies = new List<TextBlock>();
+        private readonly List<ActionButton> _buttons = new List<ActionButton>();
+        private readonly StackPanel _rootStack;
         private readonly TextBlock _updateStatusText;
-        private readonly TextBlock _releaseNotesText;
-        private readonly ActionButton _checkUpdatesBtn;
-        private readonly ActionButton _openReleaseBtn;
-
-        private readonly Border _infoCard;
-        private readonly TextBlock _summaryText;
-
-        private readonly Border _disclaimerCard;
-        private readonly TextBlock _disclaimerText;
-
-        private readonly ActionButton _openDataFolderBtn;
         private string _latestReleaseUrl = UpdateCheckerService.ReleasesPageUrl;
+        private bool _animatedIn;
 
         public event EventHandler<string>? StatusMessageChanged;
-        public event EventHandler? OpenUpdateOverlayRequested;
 
         public AboutView(AppDataStore store, UpdateCheckerService updateChecker)
         {
             _store = store;
-            _updateChecker = updateChecker;
+            _ = updateChecker; // status is pushed in via ApplyUpdateResult
 
-            string osLabel = OperatingSystem.IsMacOS() ? "macOS Standalone App" : "Windows Standalone App";
+            string osLabel = OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : "Desktop";
+            string modeLabel = _store.IsPortable ? "Portable" : "Installed";
 
-            var rootStack = new StackPanel
+            _rootStack = new StackPanel
             {
                 Margin = new Thickness(30, 22, 30, 28),
-                Spacing = 18,
+                Spacing = 14,
                 MaxWidth = 920,
-                HorizontalAlignment = HorizontalAlignment.Stretch
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Opacity = 0,
+                RenderTransform = TransformOperations.Parse("translateY(8px)"),
+                Transitions = new Transitions
+                {
+                    new DoubleTransition
+                    {
+                        Property = Visual.OpacityProperty,
+                        Duration = TimeSpan.FromMilliseconds(220),
+                        Easing = new CubicEaseOut()
+                    },
+                    new TransformOperationsTransition
+                    {
+                        Property = Visual.RenderTransformProperty,
+                        Duration = TimeSpan.FromMilliseconds(240),
+                        Easing = new CubicEaseOut()
+                    }
+                }
             };
 
             var headerStack = new StackPanel { Spacing = 4 };
@@ -62,110 +81,141 @@ namespace SentinelScan.UI.Views
             };
             _versionBlock = new TextBlock
             {
-                Text = $"Version {UpdateCheckerService.CurrentVersionString}  ·  Desktop File & Web Security Suite  ·  {osLabel}",
+                Text = $"Version {UpdateCheckerService.CurrentVersionString}  ·  {osLabel}  ·  {modeLabel}  ·  Free & open source (MIT)",
                 FontSize = 13
             };
             headerStack.Children.Add(_titleBlock);
             headerStack.Children.Add(_versionBlock);
+            _rootStack.Children.Add(headerStack);
 
-            // Software Updates Card
-            var updatesStack = new StackPanel { Spacing = 10 };
-            _updatesHeader = new TextBlock
-            {
-                Text = "Software Updates",
-                FontSize = 15.5,
-                FontWeight = FontWeight.SemiBold
-            };
+            _rootStack.Children.Add(MakeCard(
+                SvgIcons.ShieldCheck,
+                "Private by design",
+                "Zero telemetry. No data collection, no account, no tracking, no ads. Your files are inspected on this device only — nothing is uploaded. The only network calls SentinelScan makes are the ones you can see: checking GitHub Releases for updates (Settings -> Updates) and the Web Shield connection monitoring you control."));
+
+            _rootStack.Children.Add(MakeCard(
+                SvgIcons.Shield,
+                "Protection layers",
+                "• Heuristic file scanner — executable-header verification, disguised/double extensions, ransomware notes & shadow-copy wipe scripts, fileless script stagers, packed binaries staged in Temp, custom SHA-256 allow/block lists.\n" +
+                "• Real-time folder shield + encrypted quarantine vault (.qvault).\n" +
+                "• Live Web & IP shield — outbound connection monitoring, blocked hosts/IPs, website & certificate checks.\n" +
+                "• Advanced shields — ransomware, exploit, brute-force, tamper, email-attachment, webcam and play-mode protections.\n" +
+                "• Tools — processes, startup items, firewall inspector, secure shredder, scan history and definitions."));
+
+            _rootStack.Children.Add(MakeCard(
+                SvgIcons.Startup,
+                $"What's new in v{UpdateCheckerService.CurrentVersionString}",
+                "• One clear navigation — a single sidebar with icon + label; no duplicate top bar or dock.\n" +
+                "• Much faster Quick and Deep scans — bounded parallel inspection, single-pass reads, and an unchanged-clean cache so repeat scans skip files that have not changed.\n" +
+                "• Normal-size toggles and reworked buttons/UI everywhere; exactly one update toggle (Settings -> Updates).\n" +
+                "• Simple themes that work whole-app, with a Device theme that follows your system.\n" +
+                "• Portable mode — keep everything in SentinelScan-data beside the app; updates stay portable.\n" +
+                "• Real threats only — strong/combined indicators, clean files stay clean; typed two-line X, remade window controls, new settings gear.\n" +
+                "• This Info page."));
+
+            string dataBody = _store.IsPortable
+                ? $"Portable mode is on. Settings, history, quarantine, scan cache and logs live in:\n{_store.BaseDirectory}\nYour user profile is not touched, and updates swap only the app — the data folder stays."
+                : $"Installed mode. Settings, history, quarantine, scan cache and logs live in:\n{_store.BaseDirectory}\nPrefer everything beside the app (USB-friendly)? Turn portable mode on in Settings -> Storage & Portable.";
+            _rootStack.Children.Add(MakeCard(SvgIcons.Folder, "Where your data lives", dataBody));
+
+            Border updateCard = MakeCard(
+                SvgIcons.UpdateArrows,
+                "Updates",
+                "Updates are managed in one place: Settings (gear) -> Updates — one switch for checking on launch, one Check for Updates button, silent install with SHA-256 verification and restart.");
             _updateStatusText = new TextBlock
             {
                 Text = BuildInitialStatusText(),
-                FontSize = 13.5,
-                TextWrapping = TextWrapping.Wrap
-            };
-            _releaseNotesText = new TextBlock
-            {
-                Text = "Check for updates and install newer standalone releases automatically right inside SentinelScan.",
                 FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap
             };
-
-            var updateBtns = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-            _checkUpdatesBtn = new ActionButton("Check & Install Updates", SvgIcons.UpdateArrows, ActionButtonStyle.PrimaryBlue, 206, 38)
+            _bodies.Add(_updateStatusText);
+            if (updateCard.Child is StackPanel updateStack)
             {
-                Margin = new Thickness(0, 0, 12, 6)
-            };
-            _checkUpdatesBtn.Clicked += (_, _) => OpenUpdateOverlayRequested?.Invoke(this, EventArgs.Empty);
+                updateStack.Children.Add(_updateStatusText);
+            }
+            _rootStack.Children.Add(updateCard);
 
-            _openReleaseBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 184, 38)
-            {
-                Margin = new Thickness(0, 0, 12, 6)
-            };
-            _openReleaseBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_latestReleaseUrl);
+            _rootStack.Children.Add(MakeCard(
+                SvgIcons.WarningTriangle,
+                "Honest limits",
+                "SentinelScan is a heuristic scanner and inspection suite that works alongside your OS built-in protection (Microsoft Defender on Windows, XProtect on macOS) — it does not replace it. It has no cloud reputation service and no kernel driver, by design. Builds are not code-signed yet, so Windows/macOS may show a first-run warning."));
 
-            updateBtns.Children.Add(_checkUpdatesBtn);
-            updateBtns.Children.Add(_openReleaseBtn);
+            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var releasesBtn = new ActionButton("View GitHub Releases", null, ActionButtonStyle.Surface, 196, 38)
+            { Margin = new Thickness(0, 0, 10, 8) };
+            releasesBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_latestReleaseUrl);
+            _buttons.Add(releasesBtn);
+            btnRow.Children.Add(releasesBtn);
 
-            updatesStack.Children.Add(_updatesHeader);
-            updatesStack.Children.Add(_updateStatusText);
-            updatesStack.Children.Add(_releaseNotesText);
-            updatesStack.Children.Add(updateBtns);
+            var dataBtn = new ActionButton("Open data folder", SvgIcons.Folder, ActionButtonStyle.Surface, 176, 38)
+            { Margin = new Thickness(0, 0, 10, 8) };
+            dataBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_store.BaseDirectory);
+            _buttons.Add(dataBtn);
+            btnRow.Children.Add(dataBtn);
+            _rootStack.Children.Add(btnRow);
 
-            _updatesCard = new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(22, 18),
-                Child = updatesStack
-            };
-
-            _summaryText = new TextBlock
-            {
-                FontSize = 13.5,
-                LineHeight = 22,
-                TextWrapping = TextWrapping.Wrap,
-                Text =
-                    "Core Protection Modules:\n\n" +
-                    "  • Heuristic File Scanner — Verifies executable headers, disguised double extensions, persistence vectors, and obfuscated binaries with full per-file status.\n" +
-                    "  • Live Web & IP Shield — Monitors active outbound IP & domain connections, inspects website SSL/TLS certificates & phishing redirects, and blocks malicious hosts.\n" +
-                    "  • Real-Time Folder Shield & Quarantine Vault — Watches live downloads and isolates threats inside encrypted .qvault storage.\n" +
-                    "  • Process, Startup, Firewall & Shredder Tools — Complete visibility into running binaries, logon items, active sockets, and secure multi-pass file wiping.\n" +
-                    "  • Privacy First — Zero telemetry or cloud file uploads."
-            };
-            _infoCard = new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(22, 18),
-                Child = _summaryText
-            };
-
-            _disclaimerText = new TextBlock
-            {
-                FontSize = 12.5,
-                LineHeight = 20,
-                TextWrapping = TextWrapping.Wrap,
-                Text =
-                    "Security Note: SentinelScan is an auditable desktop security and network inspection suite designed to work alongside your operating system's built-in protection (Microsoft Defender on Windows / XProtect on macOS)."
-            };
-            _disclaimerCard = new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(20, 16),
-                Child = _disclaimerText
-            };
-
-            _openDataFolderBtn = new ActionButton("Open Local Data Folder", SvgIcons.Folder, ActionButtonStyle.Surface, 206, 40);
-            _openDataFolderBtn.Clicked += (_, _) => PlatformShellHelper.OpenPathOrUrl(_store.BaseDirectory);
-
-            rootStack.Children.Add(headerStack);
-            rootStack.Children.Add(_updatesCard);
-            rootStack.Children.Add(_infoCard);
-            rootStack.Children.Add(_disclaimerCard);
-            rootStack.Children.Add(_openDataFolderBtn);
-
-            Content = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = rootStack });
+            Content = UiFactory.ApplySmoothScroll(new ScrollViewer { Content = _rootStack });
             ApplyTheme(ThemeManager.Current);
+        }
+
+        private Border MakeCard(string iconSvg, string title, string body)
+        {
+            var icon = SvgIcons.Create(iconSvg, 17, Brushes.White);
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            var iconBox = new Border
+            {
+                Width = 34,
+                Height = 34,
+                CornerRadius = new CornerRadius(9),
+                Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = icon,
+                Tag = icon
+            };
+
+            var heading = new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeight.SemiBold };
+            _headings.Add(heading);
+            var bodyBlock = new TextBlock
+            {
+                Text = body,
+                FontSize = 13,
+                LineHeight = 20,
+                TextWrapping = TextWrapping.Wrap
+            };
+            _bodies.Add(bodyBlock);
+
+            var textStack = new StackPanel { Spacing = 5, Children = { heading, bodyBlock } };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+            Grid.SetColumn(iconBox, 0);
+            Grid.SetColumn(textStack, 1);
+            row.Children.Add(iconBox);
+            row.Children.Add(textStack);
+
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(18, 15),
+                Child = new StackPanel { Children = { row } },
+                Tag = iconBox
+            };
+            _cards.Add(card);
+            return card;
+        }
+
+        public override void OnNavigatedTo()
+        {
+            if (_animatedIn)
+            {
+                return;
+            }
+            _animatedIn = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                _rootStack.Opacity = 1.0;
+                _rootStack.RenderTransform = TransformOperations.Parse("translateY(0px)");
+            });
         }
 
         private string BuildInitialStatusText()
@@ -178,7 +228,7 @@ namespace SentinelScan.UI.Views
             return $"Installed version: v{UpdateCheckerService.CurrentVersionString}";
         }
 
-        public Task ApplyUpdateResultAsync(UpdateCheckResult res)
+        public void ApplyUpdateResult(UpdateCheckResult res)
         {
             if (!string.IsNullOrWhiteSpace(res.ReleaseUrl))
             {
@@ -194,39 +244,29 @@ namespace SentinelScan.UI.Views
                 UpdateState.Error => p.DangerBrush,
                 _ => p.TextSecondaryBrush
             };
-
-            if (!string.IsNullOrWhiteSpace(res.ReleaseNotes))
-            {
-                string compact = res.ReleaseNotes.Replace("\r", " ").Replace("\n", " ").Trim();
-                _releaseNotesText.Text = compact;
-            }
-
             StatusMessageChanged?.Invoke(this, res.Message);
-            return Task.CompletedTask;
         }
 
         public override void ApplyTheme(ThemePalette p)
         {
             _titleBlock.Foreground = p.TextPrimaryBrush;
             _versionBlock.Foreground = p.TextMutedBrush;
-
-            _updatesCard.Background = p.SurfaceBrush;
-            _updatesCard.BorderBrush = p.BorderBrush;
-            _updatesHeader.Foreground = p.TextPrimaryBrush;
-            _updateStatusText.Foreground = p.TextSecondaryBrush;
-            _releaseNotesText.Foreground = p.TextMutedBrush;
-
-            _infoCard.Background = p.SurfaceBrush;
-            _infoCard.BorderBrush = p.BorderBrush;
-            _summaryText.Foreground = p.TextSecondaryBrush;
-
-            _disclaimerCard.Background = p.SurfaceAltBrush;
-            _disclaimerCard.BorderBrush = p.BorderBrush;
-            _disclaimerText.Foreground = p.WarningBrush;
-
-            _checkUpdatesBtn.RefreshColors();
-            _openReleaseBtn.RefreshColors();
-            _openDataFolderBtn.RefreshColors();
+            foreach (Border card in _cards)
+            {
+                card.Background = p.SurfaceBrush;
+                card.BorderBrush = p.BorderBrush;
+                if (card.Tag is Border iconBox)
+                {
+                    iconBox.Background = new SolidColorBrush(Color.FromArgb(40, p.Accent.R, p.Accent.G, p.Accent.B));
+                    if (iconBox.Tag is PathIcon icon)
+                    {
+                        icon.Foreground = p.AccentBrush;
+                    }
+                }
+            }
+            foreach (TextBlock h in _headings) h.Foreground = p.TextPrimaryBrush;
+            foreach (TextBlock b in _bodies) b.Foreground = p.TextSecondaryBrush;
+            foreach (ActionButton btn in _buttons) btn.RefreshColors();
         }
     }
 }

@@ -457,7 +457,7 @@ namespace SentinelScan.UI.Views
                     VerticalAlignment = VerticalAlignment.Center
                 });
 
-                var remBtn = new ActionButton(string.Empty, SvgIcons.XMark, ActionButtonStyle.Surface, 22, 22, 5);
+                var remBtn = new CloseButton(28);
                 ToolTip.SetTip(remBtn, "Stop watching this directory");
                 remBtn.Clicked += (_, _) =>
                 {
