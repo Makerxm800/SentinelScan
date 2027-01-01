@@ -180,8 +180,8 @@ namespace SentinelScan.UI
             ToolTip.SetTip(_shieldPill, "Open Web & IP Shield");
             UiSafeClick.Attach(_shieldPill, (_, _) => { }, _ => NavigateTo("WebShield"));
 
-            _infoBtn = new CircleIconButton(SvgIcons.About, "Info — about SentinelScan, privacy, what's new");
-            _infoBtn.Clicked += (_, _) => NavigateTo("Info");
+            _infoBtn = new CircleIconButton(SvgIcons.About, "About SentinelScan — in Settings");
+            _infoBtn.Clicked += async (_, _) => await OpenInAppSettingsModalAsync("About");
 
             _settingsBtn = new CircleIconButton(SvgIcons.Gear, "Settings", 36, rotateIconOnHover: true);
             _settingsBtn.Clicked += async (_, _) => await OpenInAppSettingsModalAsync();
@@ -766,8 +766,7 @@ namespace SentinelScan.UI
                 ("Startup", "Startup", SvgIcons.Startup),
                 ("Firewall", "Firewall", SvgIcons.Firewall),
                 ("History", "History", SvgIcons.History),
-                ("Definitions", "Definitions", SvgIcons.Definitions),
-                ("Info", "Info", SvgIcons.About)
+                ("Definitions", "Definitions", SvgIcons.Definitions)
             };
 
             foreach (var s in specs)
@@ -783,6 +782,13 @@ namespace SentinelScan.UI
             if (string.Equals(pageKey, "Settings", StringComparison.OrdinalIgnoreCase))
             {
                 _ = OpenInAppSettingsModalAsync();
+                return;
+            }
+            if (string.Equals(pageKey, "Info", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pageKey, "About", StringComparison.OrdinalIgnoreCase))
+            {
+                // About lives in Settings, not a tab.
+                _ = OpenInAppSettingsModalAsync("About");
                 return;
             }
 
